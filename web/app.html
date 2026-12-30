@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>pocnote</title>
-<meta name="claude:search" content="A minimal phone-first Python notebook. Projects hold notebooks of code and text cells; one cell opens at a time, suggestions are accepted by swiping a bar above the keyboard, and code runs on the phone or your own PC. Plain white or true black with one accent colour. Also known as a mobile Jupyter or Colab-style notebook.">
+<meta name="claude:search" content="A minimal phone-first Python notebook. Projects hold notebooks of code and text cells; one cell opens at a time, suggestions are accepted by swiping a bar above the keyboard, and code runs on the phone or your own PC. Soft grey or true black with one accent colour. Also known as a mobile Jupyter or Colab-style notebook.">
 <meta name="theme-color" content="#000000">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -13,13 +13,13 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
 <style>
 /* VOICE: quiet and exact; labels are verbs or nouns, never slogans.
-   IDEA: a single sheet (white) or slate (true black) where code is the only object; chrome recedes until needed.
+   IDEA: a single soft-grey sheet or slate (true black) where code is the only object; chrome recedes until needed.
    PICTURE: the notebook itself; one open cell, everything else static text.
-   COLOUR and TYPE: white #fff or black #000, ink, one grey, one accent (user-chosen); Geist + Geist Mono.
+   COLOUR and TYPE: a soft cool-grey light theme (no pure white, no pure black ink) or true black; one accent (user-chosen); Geist + Geist Mono.
    LAYOUT: 52px top bar; full-width cells with 16px gutters; actions in the thumb zone; dock above the keyboard only while editing. */
 :root{color-scheme:light dark;--accent:#4d8dff;--code:14px;
-  --bg:light-dark(#ffffff,#000000);--raise:light-dark(#f4f4f5,#0f0f10);--raise2:light-dark(#ececee,#18181a);
-  --ink:light-dark(#0a0a0a,#ededed);--soft:light-dark(#6e6e73,#8b8b90);--line:light-dark(#e6e6e8,#1d1d20);
+  --bg:light-dark(#eef0f3,#000000);--raise:light-dark(#f7f8fa,#0f0f10);--raise2:light-dark(#e3e6eb,#18181a);
+  --ink:light-dark(#1d2027,#ededed);--soft:light-dark(#5d6370,#8b8b90);--line:light-dark(#d9dde3,#1d1d20);
   --danger:light-dark(#c8261b,#ff6b5e);--ok:light-dark(#18864b,#3ccf7d);--warn:light-dark(#b07600,#f5b400)}
 :root[data-ui=light]{color-scheme:light}:root[data-ui=black]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
@@ -118,7 +118,29 @@ body:not(.dev-computer) .gut .n{display:none}body:not(.dev-computer) .gut svg{di
 .CodeMirror{height:auto;background:transparent;color:var(--ink)}
 .CodeMirror-lines{padding:0}.CodeMirror pre.CodeMirror-line,.CodeMirror pre.CodeMirror-line-like{padding:0}
 .CodeMirror-gutters{background:transparent;border:0}.CodeMirror-linenumber{color:var(--soft);padding:0 10px 0 0;min-width:16px}
-.CodeMirror-cursor{border-left:2px solid var(--accent)!important}
+.CodeMirror-cursor{border-left:2.5px solid var(--accent)!important;border-radius:2px;animation:pnbBlink 1.06s steps(1) infinite}
+.cm-fat-cursor .CodeMirror-cursor{border-left:0!important;background:color-mix(in srgb,var(--accent) 45%,transparent)!important;animation:none}
+@keyframes pnbBlink{50%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.CodeMirror-cursor{animation:none}}
+.CodeMirror-selected{background:color-mix(in srgb,var(--accent) 22%,transparent)!important}
+/* themed scrollbars */
+*{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--soft) 45%,transparent) transparent}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--soft) 40%,transparent);border-radius:999px;border:3px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--accent) 70%,transparent);background-clip:padding-box;border-width:2px}
+::-webkit-scrollbar-corner{background:transparent}
+::selection{background:color-mix(in srgb,var(--accent) 28%,transparent)}
+/* machines in Where code runs */
+.mbox{border-top:1px solid var(--line);border-radius:12px;margin-top:8px;padding-top:6px}
+.mlist{display:flex;flex-direction:column}
+.mrow{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}.mrow:last-child{border-bottom:0}
+.mrow b{display:block;font-weight:500}.mrow small{color:var(--soft);font-size:13px}
+.addm{margin-top:4px}.addm p{margin:6px 0 10px;color:var(--soft);font-size:14px}
+.no-ai .aibtn{display:none}
+.aimodels .opt small{display:block;margin-top:2px;line-height:1.4}
+.aibar{height:6px;border-radius:999px;background:var(--raise2);overflow:hidden;margin:4px 0 8px}.aibar i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}
+.rec{margin-left:6px;padding:1px 8px;border-radius:999px;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent);font-size:12px;font-weight:500;vertical-align:1px}
 .CodeMirror-selected,.CodeMirror-focused .CodeMirror-selected{background:color-mix(in srgb,var(--accent) 28%,transparent)!important}
 .cm-s-pnb .cm-keyword{color:light-dark(#7a3ee0,#c3a6ff)}
 .cm-s-pnb .cm-builtin{color:light-dark(#0f6fb8,#7cc4ff)}

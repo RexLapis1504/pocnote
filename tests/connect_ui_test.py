@@ -37,7 +37,9 @@ def open_notebook(pg):
 
 def set_runtime(pg, label):
     pg.click("#runtime"); pg.wait_for_selector("#computeSheet")
-    pg.locator(f"#computeSheet [data-rt={label}]").click(); pg.wait_for_timeout(200)
+    pg.evaluate("document.querySelectorAll('#computeSheet details').forEach((d) => { d.open = true; })")
+    pg.locator(f"#computeSheet [data-rt={label}]").first.click(); pg.wait_for_timeout(200)
+    pg.evaluate("document.querySelectorAll('#computeSheet details').forEach((d) => { d.open = true; })")
 
 
 def tap_cell(pg, i):
@@ -64,7 +66,7 @@ try:
     with sync_playwright() as p:
         b = p.chromium.launch()
         for dev, kw in (("phone", dict(viewport={"width": 393, "height": 852}, has_touch=True, is_mobile=True)), ("computer", dict(viewport={"width": 1280, "height": 860}))):
-            pg = b.new_context(**kw).new_page()
+            pg = b.new_context(**kw).new_page(); pg.on("pageerror", lambda e: print("PAGEERR", e)); pg.on("console", lambda m: m.type == "error" and print("CONSOLE", m.text[:200]))
             open_notebook(pg)
             pg.wait_for_function("document.getElementById('rtDot').dataset.s === 'ready'", timeout=180000)
             # --- typing: Enter is always a new line; suggestions only on Tab or tap
@@ -91,14 +93,14 @@ try:
             check(f"{dev}: computer steps show the command", "pocnote.py" in pg.inner_text("#cCmd"))
             pg.screenshot(path=f"{SHOTS}/{dev}-connect-pc.png")
             pg.fill("#cCode", code.lower()); pg.click("#cPair")
-            pg.wait_for_selector("#computeSheet .conn", timeout=15000)
-            check(f"{dev}: pairing code connects", "Connected to" in pg.inner_text("#computeSheet .conn"))
+            pg.wait_for_function("document.querySelectorAll('#computeSheet .mrow').length >= 2", timeout=15000)
+            check(f"{dev}: pairing code connects", "Online" in pg.inner_text("#computeSheet .mlist"), pg.inner_text("#computeSheet .mlist"))
             pg.screenshot(path=f"{SHOTS}/{dev}-connected-pc.png")
             pg.keyboard.press("Escape"); pg.wait_for_selector("#sheet", state="hidden")
             cm = "document.querySelector('.CodeMirror').CodeMirror"
             tap_cell(pg, 1); pg.evaluate(f"{cm}.setValue('import platform, os\\nprint(os.getcwd().endswith(\"pocnote\"))\\n6 * 7')")
             pg.keyboard.press("Control+Enter") if dev == "computer" else pg.click("#runKey")
-            pg.wait_for_function("document.querySelectorAll('.cell')[1].querySelector('.out') && /on your computer/.test(document.querySelectorAll('.cell')[1].querySelector('.out').innerText)", timeout=30000)
+            pg.wait_for_function("document.querySelectorAll('.cell')[1].querySelector('.out') && /\\d (ms|s) on /.test(document.querySelectorAll('.cell')[1].querySelector('.out').innerText)", timeout=30000)
             t = outtext(pg, 1)
             check(f"{dev}: a cell runs on your computer", "True" in t and "42" in t, t)
             tap_cell(pg, 2); pg.evaluate(f"{cm}.setValue('marks = [72, 85, 64, 91, 58]\\nimport matplotlib.pyplot as plt\\nplt.bar(range(5), marks)\\nplt.show()')")
@@ -120,7 +122,8 @@ try:
             pg.keyboard.press("Escape"); pg.wait_for_selector("#sheet", state="hidden")
             tap_cell(pg, 2); pg.evaluate(f"{cm}.setValue('marks = [72, 85, 64, 91, 58]\\nimport matplotlib.pyplot as plt\\nprint(\"avg\", sum(marks)/len(marks))\\nplt.plot(marks); plt.show()')")
             pg.keyboard.press("Control+Enter") if dev == "computer" else pg.click("#runKey")
-            pg.wait_for_function("/\\d (ms|s) on Kaggle/.test((document.querySelectorAll('.cell')[2].querySelector('.out')||{}).innerText||'')", timeout=60000)
+            try: pg.wait_for_function("/\\d (ms|s) on Kaggle/.test((document.querySelectorAll('.cell')[2].querySelector('.out')||{}).innerText||'')", timeout=60000)
+            except Exception: print("KAGGLE OUT:", repr(outtext(pg, 2)[-500:]), pg.evaluate("JSON.parse(localStorage.getItem('pnb.v2')).projects[0].notebooks.map(n => [n.name, n.runtime, n.cells.map(c => c.target)])"), pg.inner_text('#rtName'), pg.evaluate("[...document.querySelectorAll('.cell')].map((e, i) => [i, e.className, (e.querySelector('.out') || {}).innerText])")); raise
             t = outtext(pg, 2)
             check(f"{dev}: Kaggle runs the cell with the cells above", "avg 74.0" in t and "PIKKO" not in t, t)
             check(f"{dev}: Kaggle charts come back", pg.locator(".cell").nth(2).locator(".out img").count() >= 1)

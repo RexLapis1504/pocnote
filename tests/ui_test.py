@@ -107,12 +107,12 @@ with sync_playwright() as p:
     page.wait_for_function("document.querySelectorAll('.cell')[2].querySelector('.out .meta')", timeout=180_000)
     check("plot drawn on the phone", cell(page, 2).locator(".out img").count() == 1)
 
-    # A cell set to your computer, before any computer is connected
-    check("cell set to your computer shows a quiet label", "Computer" in cell(page, 4).inner_text())
+    # A cell that needs a machine (it imports torch), before any machine is connected
+    check("the notebook runs on Auto", "Auto" in page.inner_text("#rtName"))
     cell(page, 4).click()
     page.click("#runKey")
     page.wait_for_function("document.querySelectorAll('.cell')[4].querySelector('.out .meta')", timeout=60_000)
-    check("not connected yet: says what to do", "Where code runs > Your computer" in cell(page, 4).locator(".out").inner_text())
+    check("no machine yet: says what to do", "Add a machine under Where code runs" in cell(page, 4).locator(".out").inner_text())
 
     # AI from a comment
     to_end(page)
@@ -138,10 +138,10 @@ with sync_playwright() as p:
 
     # Compute sheet
     page.click("#runtime")
-    check("compute sheet lists phone, computer, Kaggle, Colab", all(w in page.inner_text("#panel") for w in ["This phone", "Your computer", "Google Colab", "Kaggle"]))
-    page.locator("[data-rt=pc]").click()
-    check("choosing your computer shows the two steps", page.locator("#cCmd").is_visible() and page.locator("#cCode").is_visible())
-    page.locator("[data-rt=phone]").click()
+    page.evaluate("document.querySelectorAll('#computeSheet details').forEach((d) => { d.open = true; })")
+    check("compute sheet lists Auto, this phone, machines, Kaggle, Colab", all(w in page.inner_text("#panel") for w in ["Auto", "This phone", "Only my machines", "Google Colab", "Kaggle"]))
+    check("adding a machine is one command, with a code as a fallback", page.locator("#cCmd").is_visible() and page.locator("#cCode").is_visible() and "." in page.inner_text("#cCmd"))
+    page.locator("[data-rt=auto]").click()
     page.keyboard.press('Escape')  # tap the backdrop
 
     # Customise: true black

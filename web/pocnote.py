@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """pocnote for your computer.
 
-Run it with any Python 3.8+:    python pocnote.py
-It prints a pairing code. Type that code into pocnote (Where code runs > Your computer),
-and pocnote runs your cells here, with your files and your packages.
+Run it with any Python 3.8+:    python pocnote.py WORKSPACE-TOKEN
+pocnote shows that command, with your workspace token, under Where code runs > Add a machine.
+Every machine you start this way joins the same workspace, and pocnote's Auto mode sends each
+cell to the machine that suits it (a GPU for torch, for example). Without a token it prints a
+pairing code to type into pocnote instead.
 
 Only standard Python is needed. Your code runs in a separate Python process in the
 folder ~/pocnote. The link goes out from this computer to the pocnote relay, so it works
@@ -13,7 +15,7 @@ Press Ctrl+C to stop. Run with --new for a new pairing code.
 import base64, json, os, platform, queue, random, secrets, signal, socket, ssl, struct, subprocess, sys, threading, time
 import urllib.parse, urllib.request
 
-VERSION = "1.0"
+VERSION = "1.1"
 RELAY = os.environ.get("POCNOTE_RELAY", "wss://pocnote-relay.ebhanan-sai.workers.dev")
 APP = os.environ.get("POCNOTE_APP", "https://pocnote.pages.dev")
 ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -28,16 +30,36 @@ def say(*a):
 
 
 # ---------- pairing code, kept so you pair each device only once ----------
+JOIN_RE = r"^([A-HJ-NP-Z2-9]{10})\.([A-Za-z0-9_-]{20,64})$"
+
+
+def join_token():
+    # pocnote shows a command that ends with your workspace token, so no code needs typing.
+    import re
+    for a in [os.environ.get("POCNOTE_JOIN", "")] + sys.argv[1:]:
+        m = re.match(JOIN_RE, a.strip())
+        if m:
+            return m.group(1), m.group(2)
+    return None
+
+
 def load_pairing(new=False):
+    old = {}
     try:
-        if not new:
-            with open(CONF) as f:
-                c = json.load(f)
-            if len(c.get("code", "")) == 10 and len(c.get("key", "")) >= 20:
-                return c
+        with open(CONF) as f:
+            old = json.load(f)
     except Exception:
         pass
-    c = {"code": "".join(secrets.choice(ALPHABET) for _ in range(10)), "key": secrets.token_urlsafe(24)}
+    aid = old.get("aid") or "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(8))
+    j = join_token()
+    if j:
+        c = {"code": j[0], "key": j[1], "aid": aid, "joined": True}
+    elif not new and len(old.get("code", "")) == 10 and len(old.get("key", "")) >= 20:
+        if old.get("aid") == aid:
+            return old
+        c = dict(old, aid=aid)
+    else:
+        c = {"code": "".join(secrets.choice(ALPHABET) for _ in range(10)), "key": secrets.token_urlsafe(24), "aid": aid}
     os.makedirs(CONF_DIR, exist_ok=True)
     with open(CONF, "w") as f:
         json.dump(c, f)
@@ -235,6 +257,31 @@ def _complete(rid, tok):
         m = m.rstrip("(")
         if m not in seen: seen.append(m)
     _send({"t": "complete", "id": rid, "items": [{"name": m.split(".")[-1]} for m in seen]})
+def _put(rid, blob, defs):
+    # Variables and definitions sent from another machine (pocnote Auto placement).
+    import pickle
+    errs = []
+    for src in defs or []:
+        try: exec(compile(src, "<moved>", "exec"), ns)
+        except BaseException as e: errs.append("%s: %s" % (type(e).__name__, e))
+    for k, b in (blob or {}).items():
+        try: ns[k] = pickle.loads(base64.b64decode(b))
+        except BaseException as e: errs.append("%s: %s: %s" % (k, type(e).__name__, e))
+    _flush()
+    _send({"t": "put", "id": rid, "errors": errs})
+def _take(rid, names, limit):
+    # Pickle the named variables so the app can bring them back; big or unpicklable ones stay here.
+    import pickle, types
+    vals, stay, src = {}, [], []
+    for n in names or []:
+        if n not in ns: continue
+        v = ns[n]
+        if isinstance(v, (types.ModuleType, types.FunctionType, type)): src.append(n); continue  # moved as source
+        try: b = pickle.dumps(v, protocol=4)
+        except BaseException: stay.append(n); continue
+        if len(b) > limit: stay.append(n); continue
+        vals[n] = base64.b64encode(b).decode()
+    _send({"t": "take", "id": rid, "vals": vals, "stay": stay, "src": src})
 while True:
     try: line = sys.stdin.readline()
     except KeyboardInterrupt: continue  # a Stop that came just after a run ended
@@ -247,6 +294,10 @@ while True:
             _send({"t": "done", "id": m["id"], "ok": ok})
         elif m["t"] == "complete":
             _complete(m["id"], m.get("tok", ""))
+        elif m["t"] == "put":
+            _put(m["id"], m.get("vals"), m.get("defs"))
+        elif m["t"] == "take":
+            _take(m["id"], m.get("names"), int(m.get("limit") or 2000000))
     except KeyboardInterrupt:
         _send({"t": "done", "id": m.get("id"), "ok": False})
 '''
@@ -334,6 +385,58 @@ class Kernel:
             self.emit({"t": "done", "id": rid, "ok": False})
 
 
+# ---------- what this machine can do, so pocnote's Auto mode can choose it ----------
+def _ram():
+    try:
+        if os.name == "nt":
+            import ctypes
+            class M(ctypes.Structure):
+                _fields_ = [("l", ctypes.c_ulong), ("load", ctypes.c_ulong), ("total", ctypes.c_ulonglong), ("avail", ctypes.c_ulonglong),
+                            ("tp", ctypes.c_ulonglong), ("ap", ctypes.c_ulonglong), ("tv", ctypes.c_ulonglong), ("av", ctypes.c_ulonglong), ("ax", ctypes.c_ulonglong)]
+            m = M(); m.l = ctypes.sizeof(M)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+            return int(m.total)
+        if sys.platform == "darwin":
+            return int(subprocess.check_output(["sysctl", "-n", "hw.memsize"], timeout=3).strip())
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemTotal:"):
+                    return int(line.split()[1]) * 1024
+    except Exception:
+        pass
+    return 0
+
+
+def _gpus():
+    out = []
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+                           capture_output=True, text=True, timeout=5)
+        for line in r.stdout.strip().splitlines():
+            name, _, mem = line.rpartition(",")
+            if name.strip():
+                out.append({"name": name.strip(), "mem": int(float(mem.strip() or 0)) * 1024 * 1024, "kind": "cuda"})
+    except Exception:
+        pass
+    if not out and sys.platform == "darwin" and platform.machine() == "arm64":
+        out.append({"name": "Apple GPU", "mem": 0, "kind": "mps"})
+    return out
+
+
+def machine_info():
+    import importlib.util
+    mods = []
+    if WORKDIR not in sys.path:
+        sys.path.insert(0, WORKDIR)  # your code runs there, so packages kept there count too
+    for m in ("numpy", "pandas", "sklearn", "scipy", "matplotlib", "torch", "tensorflow", "jax", "cupy", "transformers", "cv2", "polars"):
+        try:
+            if importlib.util.find_spec(m):
+                mods.append(m)
+        except Exception:
+            pass
+    return {"cpus": os.cpu_count() or 1, "ram": _ram(), "gpus": _gpus(), "mods": mods}
+
+
 # ---------- optional: your own AI model (POCNOTE_LLM, POCNOTE_LLM_MODEL, POCNOTE_LLM_KEY) ----------
 def ask_llm(body):
     base = os.environ.get("POCNOTE_LLM", "").rstrip("/")
@@ -357,17 +460,24 @@ def main():
     pairing = load_pairing(new)
     code = pairing["code"]
     nice = code[:5] + "-" + code[5:]
-    url = "%s/link?role=agent&code=%s&key=%s" % (RELAY, code, urllib.parse.quote(pairing["key"]))
-    info = {"t": "hello", "host": socket.gethostname(), "os": platform.system() + " " + platform.release(),
+    url = "%s/link?role=agent&code=%s&key=%s&aid=%s" % (RELAY, code, urllib.parse.quote(pairing["key"]), pairing["aid"])
+    name = os.environ.get("POCNOTE_NAME") or socket.gethostname()
+    info = {"t": "hello", "host": name, "os": platform.system() + " " + platform.release(),
             "python": platform.python_version(), "dir": WORKDIR, "llm": bool(os.environ.get("POCNOTE_LLM")), "version": VERSION}
+    info.update(machine_info())
+    gpu = ", ".join(g["name"] for g in info["gpus"]) or "no GPU found"
 
     say("")
-    say("  pocnote is running on this computer.")
+    say("  pocnote is running on this machine (%s, %d CPUs, %s)." % (name, info["cpus"], gpu))
     say("")
-    say("  Pairing code:  " + nice)
-    say("")
-    say("  In pocnote, open Where code runs > Your computer and type the code,")
-    say("  or open this link on your phone:  %s/app#pc=%s" % (APP, code))
+    if pairing.get("joined"):
+        say("  Joined your pocnote workspace. It shows up in the app under Where code runs.")
+        say("  Next time, just run the same command again.")
+    else:
+        say("  Pairing code:  " + nice)
+        say("")
+        say("  In pocnote, open Where code runs and type the code,")
+        say("  or open this link on your phone:  %s/app#pc=%s" % (APP, code))
     say("")
     say("  Your code runs in " + WORKDIR)
     say("  Keep this window open. Press Ctrl+C to stop.")
@@ -380,7 +490,7 @@ def main():
         rid = m.get("id")
         if rid in owners and "to" not in m:
             m = dict(m, to=owners[rid])
-            if m.get("t") in ("done", "complete"):
+            if m.get("t") in ("done", "complete", "put", "take"):
                 owners.pop(rid, None)
         ws = ws_box["ws"]
         if ws:
@@ -431,6 +541,9 @@ def main():
                 elif t == "complete":
                     owners[m["id"]] = frm
                     kernel.submit({"t": "complete", "id": m["id"], "tok": m.get("tok", "")})
+                elif t in ("put", "take"):
+                    owners[m["id"]] = frm
+                    kernel.submit({k: m.get(k) for k in ("t", "id", "vals", "defs", "names", "limit")})
                 elif t == "interrupt":
                     kernel.interrupt()
                 elif t == "restart":

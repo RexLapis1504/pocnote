@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>pocnote: write Python on your phone, run it anywhere</title>
 <meta name="description" content="pocnote is a Python notebook made for phones. Each cell runs on the phone itself, on your own computer from anywhere, or on Kaggle's free GPUs.">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#eef0f3">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -14,12 +14,12 @@
   // Theme is shared with the app: System, Light or Black (true black).
   (function () { try { var ui = (JSON.parse(localStorage.getItem('pnb.prefs') || '{}').ui) || 'system'; if (ui !== 'system') document.documentElement.dataset.theme = ui === 'black' ? 'dark' : 'light'; } catch (e) {} })();
   // Links from a computer (#pc=CODE) and the installed app go straight to the notebook.
-  if (/^#pc=/.test(location.hash) || matchMedia('(display-mode: standalone)').matches) location.replace('app.html' + location.hash);
+  if (/^#(pc|ws)=/.test(location.hash) || matchMedia('(display-mode: standalone)').matches) location.replace('app.html' + location.hash);
 </script>
 <style>
 /* pocnote landing. One idea: the same cell, run on three machines. Everything else stays quiet.
    Colour: paper, ink, one grey, one line, the app's blue. Type: Geist for words, Geist Mono for code and the wordmark. */
-:root{--paper:#fff;--ink:#0a0a0a;--soft:#62626a;--line:#e7e7ea;--tint:#f5f5f7;--accent:#2f6fec;--ok:#1f9d5b;--warn:#c98a00;
+:root{--paper:#eef0f3;--ink:#1d2027;--soft:#5d6370;--line:#d9dde3;--tint:#f7f8fa;--accent:#2f6fec;--ok:#1f9d5b;--warn:#c98a00;
   --phone:#000;--praise:#121214;--pline:#232327;--pink:#ededed;--psoft:#8b8b90}
 *{box-sizing:border-box;min-width:0}
 html{-webkit-text-size-adjust:100%}
@@ -139,10 +139,10 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
 <div class="wrap hero">
   <div>
     <h1>Python on your phone. <span class="run">Run it on any machine you have.</span></h1>
-    <p class="lede">pocnote is a notebook made for typing on a phone. Each cell runs where it makes sense: on the phone itself, on your own computer from anywhere, or on Kaggle's free GPUs.</p>
+    <p class="lede">pocnote is a notebook made for typing on a phone. Each cell runs on the phone first, and moves by itself to one of your computers or a GPU when it needs one. Its variables go with it.</p>
     <div class="ctas">
       <a class="btn pri" href="app.html" id="openMain">Open pocnote</a>
-      <a class="btn sec" href="#computer">Connect your computer</a>
+      <a class="btn sec" href="#computer">Add your machines</a>
     </div>
     <p class="fine">Free, no account. Your notebooks stay in your browser.</p>
   </div>
@@ -248,7 +248,7 @@ model = Net().to(<span class="s">"cuda"</span>)
     const ui = prefs.ui || 'system';
     if (ui === 'system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = ui === 'black' ? 'dark' : 'light';
     const dark = ui === 'black' || (ui === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
-    meta.content = dark ? '#000000' : '#ffffff'; btn.innerHTML = icons[ui]; btn.title = names[ui]; btn.setAttribute('aria-label', names[ui]);
+    meta.content = dark ? '#000000' : '#eef0f3'; btn.innerHTML = icons[ui]; btn.title = names[ui]; btn.setAttribute('aria-label', names[ui]);
   };
   btn.addEventListener('click', () => { const order = ['system', 'light', 'black']; prefs.ui = order[(order.indexOf(prefs.ui || 'system') + 1) % 3];
     try { localStorage.setItem('pnb.prefs', JSON.stringify(prefs)); } catch (e) { /* storage off */ } paint(); });

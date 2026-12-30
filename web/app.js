@@ -40,24 +40,27 @@ import { firstToken } from './suggest.js';
   const DEFAULT_KEYS = ['⇥', '(', ')', ':', '=', '"', '[', ']', '.', ',', '#', '←', '→', '↶'];
   const ACCENTS = [['Blue', '#4d8dff'], ['Violet', '#8b6cff'], ['Green', '#1fae6b'], ['Amber', '#d99a00'], ['Rose', '#ff4f7b']];
   const DEFAULTS = { ui: 'system', accent: '#4d8dff', code: 14, lineNumbers: false, wrap: true, keys: DEFAULT_KEYS,
-    keymap: 'default', complete: true, closeBrackets: true, aiVia: 'pc', aiUrl: '', aiModel: '', aiKey: '', hints: true, haptics: true, hand: 'right', ai: true, logging: false, pcCode: '', kaggleToken: '', kaggleUser: '' };
+    keymap: 'default', complete: true, closeBrackets: true, aiVia: 'builtin', aiLocal: '', aiLocalReady: '', aiUrl: '', aiModel: '', aiKey: '', hints: true, haptics: true, hand: 'right', ai: true, logging: false, pcCode: '', kaggleToken: '', kaggleUser: '' };
   const oldSettings = store.get('pnb.settings', {});
   const prefs = Object.assign({}, DEFAULTS, { logging: !!oldSettings.logging }, store.get('pnb.prefs', {}));
   delete prefs.companion; delete prefs.pair; // the old PC companion is gone
+  if (!prefs.aiMigrated) { prefs.aiMigrated = 1; if (prefs.aiVia === 'pc' && !prefs.aiUrl) prefs.aiVia = 'builtin'; } // the built-in model is the new default
   const stats = Object.assign({ accepted: 0, tokens: 0, rejected: 0, aiAsked: 0, aiAccepted: 0, chars: 0 }, store.get('pnb.stats', {}));
   const savePrefs = () => { store.set('pnb.prefs', prefs); applyPrefs(); };
   const saveStats = () => { store.set('pnb.stats', stats); applyPrefs(); };
   const buzz = () => { if (prefs.haptics) try { navigator.vibrate && navigator.vibrate(8); } catch { /* none */ } };
 
+  function paintAiAvail() { try { document.body.classList.toggle('no-ai', !aiShown()); } catch { /* AI helpers load further down */ } }
   function applyPrefs() {
     const root = document.documentElement;
     if (prefs.ui === 'system') root.removeAttribute('data-ui'); else root.dataset.ui = prefs.ui;
     root.style.setProperty('--accent', prefs.accent);
     root.style.setProperty('--code', `${prefs.code}px`);
     document.body.classList.toggle('lefty', prefs.hand === 'left');
+    paintAiAvail();
     document.body.classList.toggle('nohints', !prefs.hints || stats.accepted + stats.tokens + stats.rejected >= 6);
     const dark = prefs.ui === 'black' || (prefs.ui === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
-    document.querySelector('meta[name=theme-color]').content = dark ? '#000000' : '#ffffff';
+    document.querySelector('meta[name=theme-color]').content = dark ? '#000000' : '#eef0f3';
     renderKeys();
     if (ed) { ed.setOption('lineWrapping', prefs.wrap); ed.setOption('lineNumbers', prefs.lineNumbers && openCell()?.type === 'code'); ed.refresh(); }
   }
@@ -77,33 +80,34 @@ import { firstToken } from './suggest.js';
   const cellOf = (type, src, target = null) => ({ id: uid(), type, src, target });
   const OLD_WELCOME = '# Welcome\nTap a cell to open it; only one cell is open at a time.\n\nWhile you type, swipe the bar above the keyboard: **right** accepts, **up** takes one word, **left** shows the next, **down** asks AI.';
   const welcomeText = () => (DEVICE === 'computer'
-    ? '# Welcome to pocnote\n- **Click a cell** to edit it, then **Ctrl+Enter** to run it.\n- As you type, the rest of a name appears in grey: **Tab** takes it, **Enter** is always a new line.\n- **✦ AI** on a cell writes, explains or fixes code. **Ctrl+M H** lists every shortcut.\n- **The chip at the top** chooses where code runs: this browser, your computer, Kaggle or Colab.'
-    : '# Welcome to pocnote\n- **Tap a cell** to edit it, then **Run**.\n- As you type, names from your code appear above the keyboard. Tap one to insert it.\n- **✦ AI** on a cell writes, explains or fixes code.\n- **The chip at the top** chooses where code runs: this phone, your computer, Kaggle or Colab.');
-  const OLD_WELCOMES = [OLD_WELCOME, '# Welcome to pocnote\n- **Click a cell** to edit it, then **Ctrl+Enter** to run it.\n- As you type, names from your code appear in a small list: **Tab** inserts one.\n- **✦ AI** on a cell writes, explains or fixes code. **Ctrl+M H** lists every shortcut.\n- **The chip at the top** chooses where code runs: this browser, your PC, Colab or Kaggle.', '# Welcome to pocnote\n- **Tap a cell** to edit it, then **Run**.\n- As you type, names from your code appear above the keyboard. Tap one to insert it.\n- **✦ AI** on a cell writes, explains or fixes code.\n- **The chip at the top** chooses where code runs: this phone, your PC, Colab or Kaggle.',
+    ? '# Welcome to pocnote\n- **Click a cell** to edit it, then **Ctrl+Enter** to run it.\n- As you type, the rest of a name appears in grey: **Tab** takes it, **Enter** is always a new line.\n- **✦ AI** on a cell writes, explains or fixes code with a coding model that runs on this device. **Ctrl+M H** lists every shortcut.\n- **Auto** runs each cell in this browser first, and sends it to one of your machines or a GPU when it needs one. The chip at the top shows your machines.'
+    : '# Welcome to pocnote\n- **Tap a cell** to edit it, then **Run**.\n- As you type, names from your code appear above the keyboard. Tap one to insert it.\n- **✦ AI** on a cell writes, explains or fixes code with a coding model that runs on this device.\n- **Auto** runs each cell on this {DEV} first, and sends it to one of your machines or a GPU when it needs one. The chip at the top shows your machines.'.replace('{DEV}', DEVICE));
+  const OLD_WELCOMES = [OLD_WELCOME, '# Welcome to pocnote\n- **Click a cell** to edit it, then **Ctrl+Enter** to run it.\n- As you type, the rest of a name appears in grey: **Tab** takes it, **Enter** is always a new line.\n- **✦ AI** on a cell writes, explains or fixes code. **Ctrl+M H** lists every shortcut.\n- **The chip at the top** chooses where code runs: this browser, your computer, Kaggle or Colab.', '# Welcome to pocnote\n- **Tap a cell** to edit it, then **Run**.\n- As you type, names from your code appear above the keyboard. Tap one to insert it.\n- **✦ AI** on a cell writes, explains or fixes code.\n- **The chip at the top** chooses where code runs: this phone, your computer, Kaggle or Colab.', '# Welcome to pocnote\n- **Click a cell** to edit it, then **Ctrl+Enter** to run it.\n- As you type, names from your code appear in a small list: **Tab** inserts one.\n- **✦ AI** on a cell writes, explains or fixes code. **Ctrl+M H** lists every shortcut.\n- **The chip at the top** chooses where code runs: this browser, your PC, Colab or Kaggle.', '# Welcome to pocnote\n- **Tap a cell** to edit it, then **Run**.\n- As you type, names from your code appear above the keyboard. Tap one to insert it.\n- **✦ AI** on a cell writes, explains or fixes code.\n- **The chip at the top** chooses where code runs: this phone, your PC, Colab or Kaggle.',
     '# Welcome\nClick a cell to open it; only one cell is open at a time.\n\nWhile you type, a suggestion appears faintly in your code: **Tab** accepts it, **Alt+→** takes one word, **Alt+]** shows the next, **Ctrl+Space** asks AI. **Ctrl+M H** lists every shortcut.',
     '# Welcome\nTap a cell to open it; only one cell is open at a time.\n\nWhile you type, a suggestion appears faintly in your code. Tap it, or swipe the strip above the keyboard: **right** accepts, **up** takes one word, **left** shows the next, **down** asks AI.'];
   const sampleNotebook = () => ({
-    id: uid(), name: 'Welcome', runtime: 'phone', updated: Date.now(), cells: [
+    id: uid(), name: 'Welcome', runtime: 'auto', updated: Date.now(), cells: [
       cellOf('text', welcomeText()),
       cellOf('code', 'marks = [72, 85, 64, 91, 58]\nprint(sum(marks) / len(marks))'),
       cellOf('code', 'import matplotlib.pyplot as plt\nplt.bar(range(5), marks)\nplt.title("Marks")\nplt.show()'),
-      cellOf('text', '## Heavy work\nThe next cell runs on your computer. Connect it from the chip at the top.'),
-      cellOf('code', 'total = sum(i * i for i in range(10_000_000))\nprint(total)', 'pc'),
+      cellOf('text', '## When a cell needs more\nThis cell imports PyTorch, which a browser cannot run, so Auto sends it to a connected machine (a GPU one if you have it). `marks` from above goes with it.'),
+      cellOf('code', 'import torch\nt = torch.tensor(marks, dtype=torch.float32)\nprint(t.mean().item(), "on", "GPU" if torch.cuda.is_available() else "CPU")'),
     ],
   });
   function loadData() {
     const d = store.get('pnb.v2', null);
     if (d && Array.isArray(d.projects)) {
+      if (!d.auto) { d.auto = 1; d.projects.forEach((p) => p.notebooks.forEach((n) => { if (!n.runtime || n.runtime === 'phone') n.runtime = 'auto'; })); }
       d.projects.forEach((p) => p.notebooks.forEach((n) => n.cells.forEach((c) => { const was = c.src.replace('# Welcome to Pikko', '# Welcome to pocnote'); if (OLD_WELCOMES.includes(was) || (was !== c.src && was === welcomeText())) c.src = welcomeText(); })));
       return d;
     }
     const p = { id: uid(), name: 'Getting started', updated: Date.now(), notebooks: [sampleNotebook()] };
     const old = store.get('pnb.cells', null); // the first prototype kept one notebook
     if (old && old.length) {
-      p.notebooks.push({ id: uid(), name: 'From the first prototype', runtime: 'phone', updated: Date.now(),
+      p.notebooks.push({ id: uid(), name: 'From the first prototype', runtime: 'auto', updated: Date.now(),
         cells: old.map((c) => cellOf('code', c.code || '', c.target === 'pc' ? 'pc' : null)) });
     }
-    return { projects: [p] };
+    return { projects: [p], auto: 1 };
   }
   const data = loadData();
   let saveTimer;
@@ -123,8 +127,8 @@ import { firstToken } from './suggest.js';
   let execSeq = 0; // run numbers, like Jupyter's [1], [2]
   const cur = () => ({ p: findProject(route.pid), nb: findNotebook(findProject(route.pid), route.nid) });
   const openCell = () => cur().nb && cur().nb.cells.find((c) => c.id === openId);
-  const RT = { phone: LOCAL[0], pc: 'Computer', colab: 'Colab', kaggle: 'Kaggle' };
-  const onRT = (rt) => (rt === 'phone' && DEVICE === 'computer' ? 'in this browser' : rt === 'pc' ? 'on your computer' : `on ${RT[rt] || LOCAL[0]}`);
+  const RT = { auto: 'Auto', phone: LOCAL[0], pc: 'Machines', colab: 'Colab', kaggle: 'Kaggle' };
+  const onRT = (rt) => (rt === 'auto' ? 'where it fits best (Auto)' : rt === 'phone' && DEVICE === 'computer' ? 'in this browser' : rt === 'pc' ? 'on your best machine' : `on ${RT[rt] || LOCAL[0]}`);
 
   // ---------- toast, popover menus, sheets, dialogs ----------
   let toastTimer;
@@ -272,7 +276,7 @@ import { firstToken } from './suggest.js';
   }
   async function newNotebook(p) {
     const name = await ask('New notebook', 'Untitled', 'Create'); if (!name) return;
-    const nb = { id: uid(), name, runtime: 'phone', updated: Date.now(), cells: [cellOf('code', '')] };
+    const nb = { id: uid(), name, runtime: 'auto', updated: Date.now(), cells: [cellOf('code', '')] };
     p.notebooks.push(nb); touch(p, nb); pendingOpen = nb.cells[0].id; go(`n-${p.id}-${nb.id}`);
   }
   function notebookMenu(p, nb, anchor) {
@@ -313,7 +317,7 @@ import { firstToken } from './suggest.js';
       const cells = (j.cells || []).filter((c) => c.cell_type === 'code' || c.cell_type === 'markdown')
         .map((c) => cellOf(c.cell_type === 'code' ? 'code' : 'text', src(c.source)));
       if (!cells.length) throw new Error('empty');
-      const nb = { id: uid(), name: f.name.replace(/\.ipynb$/i, ''), runtime: 'phone', updated: Date.now(), cells };
+      const nb = { id: uid(), name: f.name.replace(/\.ipynb$/i, ''), runtime: 'auto', updated: Date.now(), cells };
       importTarget.notebooks.push(nb); touch(importTarget, nb); go(`n-${importTarget.id}-${nb.id}`);
       toast(`Imported ${plural(cells.length, 'cell')}.`);
     } catch { toast('That file is not a notebook this app can read (.ipynb with code or text cells).'); }
@@ -337,7 +341,7 @@ import { firstToken } from './suggest.js';
       ...(DEVICE === 'phone' ? [] : [{ label: 'Keyboard shortcuts', act: openShortcuts }]),
     ]);
   }
-  const target = (c) => c.target || cur().nb.runtime;
+  const target = (c) => c.target || cur().nb.runtime || 'auto';
 
   function paintCells(focus = false) {
     const host = $('cells'); if (!host) return;
@@ -396,7 +400,7 @@ import { firstToken } from './suggest.js';
       const pre = document.createElement('pre'); pre.className = 'code cm-s-pnb'; pre.dataset.ph = 'Empty code cell';
       if (c.src) CodeMirror.runMode(c.src, 'python', pre);
       el.appendChild(pre);
-      if (c.target && c.target !== cur().nb.runtime) el.insertAdjacentHTML('afterbegin', `<span class="tag" title="This cell runs ${esc(onRT(c.target))}"><i class="dot" data-s="${c.target === 'pc' ? pc.state : c.target === 'phone' ? phoneState : cloudState(c.target)}"></i>${RT[c.target]}</span>`);
+      if (c.target && c.target !== (cur().nb.runtime || 'auto')) el.insertAdjacentHTML('afterbegin', `<span class="tag" title="This cell runs ${esc(onRT(c.target))}"><i class="dot" data-s="${c.target === 'pc' ? pc.state : c.target === 'phone' || c.target === 'auto' ? phoneState : cloudState(c.target)}"></i>${RT[c.target]}</span>`);
     } else {
       const md = document.createElement('div'); md.className = 'md'; md.dataset.ph = 'Empty text cell';
       if (c.src.trim()) md.innerHTML = DOMPurify.sanitize(marked.parse(c.src));
@@ -454,9 +458,10 @@ import { firstToken } from './suggest.js';
     const items = [];
     if (c.type === 'code') {
       items.push({ heading: true, label: 'Run this cell on' },
-        { label: `Notebook default (${RT[nb.runtime]})`, on: !c.target, act: () => { c.target = null; touch(p, nb); paintCells(); } },
-        { label: LOCAL[0], on: c.target === 'phone', act: () => { c.target = 'phone'; touch(p, nb); paintCells(); } },
-        { label: 'Your computer', on: c.target === 'pc', act: () => { c.target = 'pc'; touch(p, nb); paintCells(); } },
+        { label: `Notebook default (${RT[nb.runtime || 'auto']})`, on: !c.target, act: () => { c.target = null; touch(p, nb); paintCells(); } },
+        { label: 'Auto', on: c.target === 'auto', act: () => { c.target = 'auto'; touch(p, nb); paintCells(); } },
+        { label: `Only ${LOCAL[1].toLowerCase()}`, on: c.target === 'phone', act: () => { c.target = 'phone'; touch(p, nb); paintCells(); } },
+        { label: 'My machines', on: c.target === 'pc', act: () => { c.target = 'pc'; touch(p, nb); paintCells(); } },
         { label: 'Colab', on: c.target === 'colab', act: () => { c.target = 'colab'; touch(p, nb); paintCells(); } },
         { label: 'Kaggle', on: c.target === 'kaggle', act: () => { c.target = 'kaggle'; touch(p, nb); paintCells(); } }, { sep: true });
     }
@@ -510,7 +515,7 @@ import { firstToken } from './suggest.js';
     for (const c of cur().nb.cells) if (c.type === 'code' && c.src.trim()) { const ok = await runCell(c); if (!ok) break; }
   }
   async function runCell(c) {
-    if (running.has(c.id)) return false;
+    if (running.has(c.id)) { toast('This cell is still running.'); return false; }
     const where = target(c);
     outputs.set(c.id, { items: [], meta: '', n: ++execSeq }); running.add(c.id);
     const el = document.querySelector(`.cell[data-id="${c.id}"]`); if (el) { el.classList.add('running'); el.classList.remove('failed'); const n = el.querySelector('.gut .n'); if (n) n.textContent = '·'; paintOut(outEl(c.id), c.id); }
@@ -521,25 +526,166 @@ import { firstToken } from './suggest.js';
       if (where === 'colab') ok = await runColab(c, out, show);
       else if (where === 'kaggle') ok = await runKaggle(c, out, show);
       else if (where === 'phone') {
-        if (!phoneReady) { // wait for Python to finish loading instead of failing
-          if (phoneState === 'error') throw new Error(`Python could not load ${DEVICE === 'computer' ? 'in this browser' : `on this ${DEVICE}`}. Restart it from the Compute sheet.`);
-          show('Waiting for Python to load…');
-          for (let i = 0; i < 600 && !phoneReady && phoneState !== 'error'; i++) await new Promise((r) => setTimeout(r, 100));
-          show('');
-          if (!phoneReady) throw new Error('Python did not finish loading. Check your connection and try again.');
-        }
+        await phoneWait(show);
         const r = await runPhone(c.src, out); ok = r.ok; extra.pkgMs = Math.round(r.pkgMs || 0);
-      } else {
-        if (!(pc.online && pc.info)) show('Connecting to your computer…');
-        await pcReady(); show('');
-        ok = await runPc(c.src, out);
-      }
+      } else ok = await runAuto(c, out, show, extra, where === 'pc' ? 'pc' : null);
     } catch (err) { show(''); out({ kind: 'error', text: friendly(err) }); }
     const ms = performance.now() - t0;
     running.delete(c.id);
-    const o = outputs.get(c.id); o.ok = ok; o.meta = `${ok ? '' : 'Failed, '}${fmtMs(ms)} ${onRT(where)}${extra.pkgMs > 300 ? `, incl. ${fmtMs(extra.pkgMs)} loading packages` : ''}`;
+    const placeWord = extra.where === 'pc' ? `on ${extra.host}` : extra.where === 'phone' ? onRT('phone') : extra.where === 'kaggle' ? 'on Kaggle' : onRT(where);
+    const o = outputs.get(c.id); o.ok = ok; o.meta = `${ok ? '' : 'Failed, '}${fmtMs(ms)} ${placeWord}${extra.pkgMs > 300 ? `, incl. ${fmtMs(extra.pkgMs)} loading packages` : ''}${extra.why ? ` · Auto: ${extra.why}` : ''}`;
     const cel = document.querySelector(`.cell[data-id="${c.id}"]`); if (cel) { cel.classList.remove('running'); cel.classList.toggle('failed', !ok); const n = cel.querySelector('.gut .n'); if (n) n.textContent = o.n; paintOut(outEl(c.id), c.id); }
-    logRun({ target: where, ok, ms: Math.round(ms), ...extra, codeChars: c.src.length, codeLines: c.src.split('\n').length, outChars });
+    logRun({ target: extra.where || where, ok, ms: Math.round(ms), pkgMs: extra.pkgMs, why: extra.why, codeChars: c.src.length, codeLines: c.src.split('\n').length, outChars });
+    return ok;
+  }
+
+  async function phoneWait(show) {
+    if (phoneReady) return;
+    if (phoneState === 'error') throw new Error(`Python could not load ${DEVICE === 'computer' ? 'in this browser' : `on this ${DEVICE}`}. Restart it from Where code runs.`);
+    show('Waiting for Python to load…');
+    for (let i = 0; i < 600 && !phoneReady && phoneState !== 'error'; i++) await new Promise((r) => setTimeout(r, 100));
+    show('');
+    if (!phoneReady) throw new Error('Python did not finish loading. Check your connection and try again.');
+  }
+
+  // ---------- Auto: run each cell where it fits, and move the variables it needs with it ----------
+  // Browser first. A cell moves to a machine when it imports something a browser cannot run, wants a
+  // GPU, uses variables that only exist on a machine, ran slowly here before, or fails here for lack of
+  // a module or memory. Variables travel as pickles; functions, classes and imports travel as source.
+  const NO_BROWSER = new Set(['torch', 'torchvision', 'torchaudio', 'tensorflow', 'keras', 'jax', 'jaxlib', 'flax', 'cupy', 'transformers', 'accelerate',
+    'diffusers', 'vllm', 'triton', 'xformers', 'bitsandbytes', 'deepspeed', 'peft', 'trl', 'tensorrt', 'lightning', 'pytorch_lightning', 'onnxruntime',
+    'sentence_transformers', 'pyspark', 'ray', 'psycopg2', 'pymysql', 'mysql', 'selenium', 'playwright', 'paramiko', 'docker', 'llama_cpp', 'ollama', 'numba', 'cudf', 'cuml']);
+  const GPU_MODS = new Set(['torch', 'torchvision', 'torchaudio', 'tensorflow', 'keras', 'jax', 'jaxlib', 'flax', 'cupy', 'accelerate', 'diffusers', 'vllm',
+    'triton', 'xformers', 'bitsandbytes', 'deepspeed', 'peft', 'trl', 'tensorrt', 'lightning', 'pytorch_lightning', 'cudf', 'cuml']);
+  const KNOWN_MODS = new Set(['numpy', 'pandas', 'sklearn', 'scipy', 'matplotlib', 'torch', 'tensorflow', 'jax', 'cupy', 'transformers', 'cv2', 'polars']);
+  const CAPABILITY = /ModuleNotFoundError|No module named|MemoryError|out of memory|Array buffer allocation failed|is not supported (in|on) (this|the) (browser|platform)|can't start new thread|Errno 138/;
+  const places = new Map(); // notebook id -> where each variable lives
+  const runningOn = new Map(); // cell id -> machine id, for Stop
+  const placeOf = (nb) => { let p = places.get(nb.id); if (!p) { p = { home: new Map(), ver: new Map(), seen: new Map(), hist: new Map() }; places.set(nb.id, p); } return p; };
+  const workerWaits = new Map();
+  const workerCall = (type, payload, ms = 30000) => new Promise((resolve) => {
+    if (!worker || !phoneReady) { resolve(null); return; }
+    const id = uid(); workerWaits.set(id, resolve); worker.postMessage({ type, id, ...payload });
+    setTimeout(() => { if (workerWaits.delete(id)) resolve(null); }, ms);
+  });
+  function analyzeLocal(code) { // used only before Python has loaded
+    const imports = [...code.matchAll(/^\s*(?:from\s+(\w+)|import\s+(\w+))/gm)].map((m) => m[1] || m[2]);
+    return { ok: true, imports, loads: [...new Set(code.match(/[A-Za-z_]\w*/g) || [])], stores: [] };
+  }
+  async function analyze(code) { const r = await workerCall('analyze', { code }); return r && !r.error ? r : analyzeLocal(code); }
+  const machineScore = (m) => (m.gpus && m.gpus.length ? 1e6 : 0) + (m.cpus || 1) * 1000 + (m.ram || 0) / 1e9;
+  const bestOf = (list) => list.slice().sort((x, y) => machineScore(y) - machineScore(x))[0];
+  const hasMods = (m, mods) => mods.every((x) => !KNOWN_MODS.has(x) || (m.mods || []).includes(x));
+  function decide(c, a, pl, force) {
+    const ms = onlineMachines();
+    const heavy = a.imports.filter((m) => NO_BROWSER.has(m));
+    const gpuMods = a.imports.filter((m) => GPU_MODS.has(m));
+    const wantsGpu = gpuMods.length > 0 || /\bcuda\b/.test(c.src);
+    const lives = a.loads.map((n) => pl.home.get(n)).find((h) => h && h !== 'phone');
+    if (lives) {
+      const m = pc.machines.get(lives);
+      if (m && m.online) return { kind: 'pc', aid: lives, why: force ? '' : `uses variables that live on ${m.host}` };
+      return { kind: 'none', why: `it uses variables that live on ${(m && m.host) || 'a machine'}, which is offline` };
+    }
+    if (wantsGpu) {
+      const gpus = ms.filter((m) => m.gpus && m.gpus.length);
+      const g = bestOf(gpus.filter((m) => hasMods(m, heavy))) || bestOf(gpus); // a GPU machine without the package still says clearly what is missing
+      if (g) return { kind: 'pc', aid: g.aid, why: `needs a GPU (${gpuMods[0] || 'CUDA'})` };
+      const any = bestOf(ms.filter((m) => hasMods(m, heavy))) || bestOf(ms);
+      if (any) return { kind: 'pc', aid: any.aid, why: `needs ${heavy[0] || gpuMods[0]}; no GPU machine is online, so it uses the CPU` };
+      if (!force && prefs.kaggleUser) return { kind: 'kaggle', why: `needs a GPU (${gpuMods[0] || 'CUDA'})` };
+      return { kind: 'none', why: `it needs ${heavy[0] || gpuMods[0] || 'a GPU'}, which a browser cannot run` };
+    }
+    if (heavy.length) {
+      const m = bestOf(ms.filter((x) => hasMods(x, heavy))) || bestOf(ms);
+      if (m) return { kind: 'pc', aid: m.aid, why: `needs ${heavy[0]}` };
+      if (!force && prefs.kaggleUser) return { kind: 'kaggle', why: `needs ${heavy[0]}` };
+      return { kind: 'none', why: `it needs ${heavy[0]}, which a browser cannot run` };
+    }
+    if (force) { const m = bestOf(ms); return m ? { kind: 'pc', aid: m.aid, why: '' } : { kind: 'none', why: 'no machine is online' }; }
+    const h = pl.hist.get(c.id);
+    if (h && h.where === 'phone' && h.ms > 15000 && ms.length) return { kind: 'pc', aid: bestOf(ms).aid, why: `took ${fmtMs(h.ms)} here last time` };
+    return { kind: 'phone', why: '' };
+  }
+  function noteRun(pl, a, where) {
+    for (const n of a.stores) {
+      pl.ver.set(n, (pl.ver.get(n) || 0) + 1); pl.home.set(n, where);
+      if (where !== 'phone') { let s = pl.seen.get(where); if (!s) { s = new Map(); pl.seen.set(where, s); } s.set(n, pl.ver.get(n)); }
+    }
+  }
+  async function moveTo(aid, a, pl, note) {
+    const seen = pl.seen.get(aid) || new Map(); pl.seen.set(aid, seen);
+    const need = a.loads.filter((n) => pl.ver.has(n) && seen.get(n) !== pl.ver.get(n));
+    if (!need.length) return;
+    const vals = {}; let defs = [];
+    const fromPhone = need.filter((n) => (pl.home.get(n) || 'phone') === 'phone');
+    if (fromPhone.length) {
+      const r = await workerCall('export', { names: fromPhone, limit: 4e6 });
+      if (r && !r.error) { Object.assign(vals, r.vals || {}); defs = defs.concat(r.defs || []); if ((r.stay || []).length) note(`Could not send ${r.stay.join(', ')} (too large or not movable).`); }
+    }
+    const byMachine = new Map();
+    for (const n of need) { const h = pl.home.get(n); if (h && h !== 'phone' && h !== aid) { if (!byMachine.has(h)) byMachine.set(h, []); byMachine.get(h).push(n); } }
+    for (const [from, names] of byMachine) { // machine to machine, through this app
+      const r = await pcCall({ t: 'take', names, limit: 4e6 }, from);
+      if (r && r.vals) Object.assign(vals, r.vals);
+      if (r && (r.stay || []).length) note(`Could not move ${r.stay.join(', ')} from ${(pc.machines.get(from) || {}).host || 'another machine'}.`);
+      const d = await workerCall('defs', { names }); if (Array.isArray(d)) defs = defs.concat(d);
+    }
+    const r = await pcCall({ t: 'put', vals, defs }, aid);
+    if (r && (r.errors || []).length) note(`Some names could not be set up there: ${r.errors.slice(0, 3).join('; ')}`);
+    for (const n of need) seen.set(n, pl.ver.get(n));
+  }
+  async function bringBack(aid, a, pl) {
+    if (!a.stores.length) return;
+    await workerCall('record', { code: a.code });
+    const r = await pcCall({ t: 'take', names: a.stores, limit: 2e6 }, aid);
+    const defs = (await workerCall('defs', { names: a.stores })) || [];
+    const vals = (r && r.vals) || {};
+    const check = (r && r.src) || []; // functions, classes and imports: they come back as source
+    const got = await workerCall('import', { vals, defs, check }, 120000);
+    for (const n of (got && got.ok) || []) pl.home.set(n, 'phone'); // the browser has a copy now; the rest stays on the machine
+  }
+  async function runAuto(c, out, show, extra, force) {
+    const pl = placeOf(cur().nb);
+    if (pl.sync) { show('Bringing variables back…'); await pl.sync; show(''); }
+    const a = await analyze(c.src); a.code = c.src;
+    const note = (t) => out({ kind: 'note', text: t });
+    if (a.ok === false) { await phoneWait(show); extra.where = 'phone'; const r = await runPhone(c.src, out); return r.ok; } // a syntax error: show it from Python
+    let d = decide(c, a, pl, force);
+    if (d.kind === 'none') throw new Error(`This cell can't run here: ${d.why}. Add a machine under Where code runs (a GPU machine for GPU work), and Auto will send it there.`);
+    if (d.kind === 'phone') {
+      await phoneWait(show);
+      const items = []; const tee = (o) => { items.push(o); out(o); };
+      const t0 = performance.now(); const r = await runPhone(c.src, tee);
+      pl.hist.set(c.id, { where: 'phone', ms: performance.now() - t0 });
+      extra.pkgMs = Math.round(r.pkgMs || 0); extra.where = 'phone';
+      if (r.ok) { noteRun(pl, a, 'phone'); return true; }
+      const err = items.filter((i) => i.kind === 'error').map((i) => i.text).join('\n');
+      const ms = onlineMachines();
+      if (!CAPABILITY.test(err) || !(ms.length || prefs.kaggleUser)) return false;
+      const mod = ((err.match(/No module named '([\w.]+)'/) || [])[1] || '').split('.')[0];
+      const why = mod ? `needs ${mod}, which this browser cannot load` : 'needs more memory than this browser has';
+      d = ms.length ? { kind: 'pc', aid: (bestOf(ms.filter((m) => !mod || hasMods(m, [mod]))) || bestOf(ms)).aid, why } : { kind: 'kaggle', why };
+      const o = outputs.get(c.id); o.items = []; paintOut(outEl(c.id), c.id);
+      note(`Moved: ${why}.`);
+    }
+    extra.why = d.why;
+    if (d.kind === 'kaggle') { extra.where = 'kaggle'; return runKaggle(c, out, show); }
+    if (!onlineMachines().length) { show('Connecting to your machines…'); await pcReady(); show(''); }
+    let m = pc.machines.get(d.aid);
+    if (!m || !m.online) m = bestOf(onlineMachines());
+    extra.where = 'pc'; extra.host = m.host;
+    show(`Sending to ${m.host}…`);
+    await moveTo(m.aid, a, pl, note);
+    show('');
+    runningOn.set(c.id, m.aid);
+    const t0 = performance.now(); const ok = await runPc(c.src, out, m.aid);
+    runningOn.delete(c.id); pl.hist.set(c.id, { where: m.aid, ms: performance.now() - t0 });
+    if (ok) { // the cell is done; its variables come back in the background, and the next cell waits for them
+      noteRun(pl, a, m.aid);
+      const sync = bringBack(m.aid, a, pl).catch(() => { /* they stay on the machine */ }).finally(() => { if (pl.sync === sync) pl.sync = null; });
+      pl.sync = sync;
+    }
     return ok;
   }
 
@@ -556,13 +702,21 @@ import { firstToken } from './suggest.js';
   const AGENT_CMD = `python -c "import urllib.request as u;exec(u.urlopen(u.Request('${location.origin}/pocnote.py',None,{'User-Agent':'pocnote'})).read())"`;
   const relayDown = () => new Error('Cannot reach the pocnote relay. Check your internet connection.');
 
-  // ----- your computer -----
-  const pc = { ws: null, state: 'off', note: 'Not connected', info: null, online: false, pending: new Map(), tries: 0, timer: null, beat: null, waiters: [] };
-  const OFFLINE = 'Your computer is offline. Run pocnote on it again; the pairing code stays the same.';
+  // ----- your machines: one workspace, any number of computers and GPU machines -----
+  const pc = { ws: null, state: 'off', note: 'No machines yet', online: false, pending: new Map(), tries: 0, timer: null, beat: null, waiters: [], machines: new Map() };
+  const onlineMachines = () => [...pc.machines.values()].filter((m) => m.online && m.host);
+  Object.defineProperty(pc, 'info', { get: () => onlineMachines()[0] || null, set: (v) => { if (!v) pc.machines.clear(); } });
+  const OFFLINE = 'Your machines are offline. Run the pocnote command on one of them again.';
+  const GB = (b) => (b ? `${Math.round(b / 1e9)} GB` : '');
+  const gpuName = (m) => (m.gpus && m.gpus.length ? m.gpus.map((g) => g.name.replace(/^NVIDIA (GeForce )?/, '')).join(', ') : '');
+  const machineLine = (m) => [gpuName(m) ? `GPU: ${gpuName(m)}` : 'No GPU', m.cpus ? `${m.cpus} CPUs` : '', GB(m.ram), (m.mods || []).includes('torch') ? 'PyTorch' : ''].filter(Boolean).join(' · ');
+  const machinesNote = () => { const on = onlineMachines(); return on.length === 1 ? `Connected to ${on[0].host}` : `${on.length} machines connected`; };
   function setPc(state, note) { pc.state = state; if (note) pc.note = note; paintRuntime(); }
-  function failPending(text) { for (const h of pc.pending.values()) { h.out && h.out({ kind: 'error', text }); h.finish(false); } pc.pending.clear(); }
+  function failPending(text, aid) {
+    for (const [id, h] of pc.pending) { if (aid && h.aid && h.aid !== aid) continue; h.out && h.out({ kind: 'error', text }); h.finish(false); pc.pending.delete(id); }
+  }
   function pcOpen() {
-    if (!CODE_OK.test(prefs.pcCode || '')) { setPc('off', 'Not connected'); return; }
+    if (!CODE_OK.test(prefs.pcCode || '')) { setPc('off', 'No machines yet'); return; }
     if (pc.ws && pc.ws.readyState <= 1) return;
     clearTimeout(pc.timer); setPc('busy', 'Connecting…');
     let ws;
@@ -573,54 +727,78 @@ import { firstToken } from './suggest.js';
     ws.onclose = () => {
       if (pc.ws !== ws) return;
       clearInterval(pc.beat); pc.ws = null; pc.online = false;
-      failPending('The link to your computer dropped. Run the cell again.');
-      if (!prefs.pcCode) { setPc('off', 'Not connected'); return; }
+      for (const m of pc.machines.values()) m.online = false;
+      failPending('The link to your machines dropped. Run the cell again.');
+      if (!prefs.pcCode) { setPc('off', 'No machines yet'); return; }
       setPc('busy', 'Reconnecting…');
       pc.timer = setTimeout(pcOpen, Math.min(30000, 1000 * 2 ** pc.tries++));
     };
   }
   function pcForget() {
-    prefs.pcCode = ''; savePrefs(); clearTimeout(pc.timer);
-    const ws = pc.ws; pc.ws = null; pc.info = null; pc.online = false; if (ws) ws.close();
-    failPending('Disconnected.'); setPc('off', 'Not connected');
+    prefs.pcCode = ''; prefs.wsKey = ''; savePrefs(); clearTimeout(pc.timer);
+    const ws = pc.ws; pc.ws = null; pc.machines.clear(); pc.online = false; if (ws) ws.close();
+    failPending('Disconnected.'); setPc('off', 'No machines yet');
+  }
+  function machineGone(aid) {
+    const m = pc.machines.get(aid); if (m) m.online = false; paintAiAvail();
+    failPending(`${m && m.host ? m.host : 'A machine'} went offline during the run.`, aid);
+    pc.online = onlineMachines().length > 0;
+    if (pc.online) setPc('ready', machinesNote()); else setPc('error', OFFLINE);
   }
   function onPcMessage(raw) {
     if (raw === 'pong') return;
     let m; try { m = JSON.parse(raw); } catch { return; }
     const h = m.id != null ? pc.pending.get(m.id) : null;
-    if (m.t === 'welcome') { pc.online = !!m.agent; if (!m.agent) { setPc('error', OFFLINE); pc.waiters.splice(0).forEach((w) => w(false)); } }
-    else if (m.t === 'agent') {
-      pc.online = !!m.on;
-      if (!m.on) { failPending('Your computer went offline during the run.'); setPc('error', OFFLINE); }
+    const aid = m.aid || 'main';
+    if (m.t === 'welcome') {
+      for (const a of m.agents || []) if (!pc.machines.has(a)) pc.machines.set(a, { aid: a, online: true });
+      if (!m.agent) { setPc('error', pc.machines.size ? OFFLINE : 'Waiting for a machine to join…'); pc.waiters.splice(0).forEach((w) => w(false)); }
+      else try { pc.ws.send(JSON.stringify({ t: 'hello' })); } catch { /* closed */ }
+    } else if (m.t === 'agent') {
+      if (m.on) { const old = pc.machines.get(aid) || { aid }; old.online = true; pc.machines.set(aid, old); }
+      else machineGone(aid);
     } else if (m.t === 'hello') {
-      pc.info = m; pc.online = true; setPc('ready', `Connected to ${m.host}`);
+      pc.machines.set(aid, { ...m, aid, online: true }); pc.online = true; setPc('ready', machinesNote()); paintAiAvail();
       pc.waiters.splice(0).forEach((w) => w(true));
+      paintCompute();
     } else if (m.t === 'out' && h && h.out) {
       if (m.kind === 'stream') h.out({ kind: 'stream', name: m.name, text: m.text });
       else if (m.kind === 'image') h.out({ kind: 'image', png: m.png });
       else if (m.kind === 'result') h.out({ kind: 'result', text: m.text });
       else if (m.kind === 'error') h.out({ kind: 'error', text: stripAnsi(m.text) });
     } else if (m.t === 'done' && h) { pc.pending.delete(m.id); h.finish(!!m.ok); }
-    else if ((m.t === 'complete' || m.t === 'llm') && h) { pc.pending.delete(m.id); h.finish(m); }
+    else if ((m.t === 'complete' || m.t === 'llm' || m.t === 'put' || m.t === 'take') && h) { pc.pending.delete(m.id); h.finish(m); }
     else if (m.t === 'error') {
       if (h) { pc.pending.delete(m.id); h.out && h.out({ kind: 'error', text: m.text }); h.finish(false); }
-      if (/offline/i.test(m.text || '')) { pc.online = false; setPc('error', OFFLINE); }
+      if (/offline/i.test(m.text || '')) { if (m.aid) machineGone(m.aid); else { pc.online = false; setPc('error', OFFLINE); } }
     }
   }
-  // Wait until the computer has said hello (or give up with a clear message).
+  // Wait until at least one machine has said hello (or give up with a clear message).
   async function pcReady(ms = 8000) {
-    if (!CODE_OK.test(prefs.pcCode || '')) throw new Error('Your computer is not connected. Open Where code runs > Your computer and follow the two steps.');
-    if (pc.ws && pc.ws.readyState === 1 && pc.online && pc.info) return;
+    if (!CODE_OK.test(prefs.pcCode || '')) throw new Error('No machines are connected. Open Where code runs > Add a machine and run the command it shows.');
+    if (pc.ws && pc.ws.readyState === 1 && onlineMachines().length) return;
     pcOpen();
     const ok = await new Promise((res) => { pc.waiters.push(res); setTimeout(() => res(false), ms); });
-    if (!ok) throw new Error(pc.state === 'error' ? pc.note : OFFLINE);
+    if (!ok && !onlineMachines().length) throw new Error(pc.state === 'error' ? pc.note : OFFLINE);
   }
-  function pcSend(msg, handler) {
-    const id = uid(); if (handler) pc.pending.set(id, handler);
-    try { pc.ws.send(JSON.stringify({ ...msg, id })); } catch { pc.pending.delete(id); handler && handler.finish(false); }
+  function pcSend(msg, handler, aid) {
+    const id = uid(); if (handler) { handler.aid = aid; pc.pending.set(id, handler); }
+    try { pc.ws.send(JSON.stringify({ ...msg, id, ...(aid ? { to: aid } : {}) })); } catch { pc.pending.delete(id); handler && handler.finish(false); }
     return id;
   }
-  const runPc = (code, out) => new Promise((resolve) => { pcSend({ t: 'run', code }, { out, finish: resolve }); });
+  const pcCall = (msg, aid, ms = 120000) => new Promise((resolve) => {
+    const id = pcSend(msg, { finish: (m) => { clearTimeout(t); resolve(m || null); } }, aid);
+    const t = setTimeout(() => { pc.pending.delete(id); resolve(null); }, ms);
+  });
+  const runPc = (code, out, aid) => new Promise((resolve) => { pcSend({ t: 'run', code }, { out, finish: resolve }, aid); });
+  // A workspace: a code plus a key. Every machine started with the join command joins it.
+  const WS_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const KEY_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  const rnd = (n, chars) => [...crypto.getRandomValues(new Uint8Array(n))].map((x) => chars[x % chars.length]).join('');
+  function newWorkspace() {
+    pcForget(); prefs.pcCode = rnd(10, WS_CHARS); prefs.wsKey = rnd(32, KEY_CHARS); savePrefs(); pcOpen();
+  }
+  const joinCmd = () => `${AGENT_CMD} ${prefs.pcCode}.${prefs.wsKey}`;
   function completePcAt(tok) {
     if (!pc.ws || pc.ws.readyState !== 1 || !pc.online) return Promise.resolve(null);
     return new Promise((resolve) => {
@@ -628,9 +806,9 @@ import { firstToken } from './suggest.js';
       const t = setTimeout(() => { pc.pending.delete(id); resolve(null); }, 700);
     });
   }
-  function pcChat(body) {
+  function pcChat(body, aid) {
     return new Promise((resolve, reject) => {
-      const id = pcSend({ t: 'llm', body }, { finish: (m) => { clearTimeout(t); if (!m || m.error) reject(new Error((m && m.error) || 'Your computer did not answer.')); else resolve(m.json); } });
+      const id = pcSend({ t: 'llm', body }, { finish: (m) => { clearTimeout(t); if (!m || m.error) reject(new Error((m && m.error) || 'Your machine did not answer.')); else resolve(m.json); } }, aid);
       const t = setTimeout(() => { pc.pending.delete(id); reject(new Error('Your AI model took too long to answer.')); }, 120000);
     });
   }
@@ -856,6 +1034,7 @@ def __pikko_figs():
       if (m.type === 'ready') { phoneReady = true; phoneState = 'ready'; phoneInfo = `Python ${m.python} (Pyodide ${m.version}), running in this browser`; paintRuntime(); }
       else if (m.type === 'failed') { phoneState = 'error'; phoneInfo = `Could not load: ${m.text}`; paintRuntime(); }
       else if (m.type === 'completions') { const f = compWaits.get(m.id); if (f) f(m.items.map(([name, kind]) => ({ name, kind }))); }
+      else if (m.type === 'reply') { const f = workerWaits.get(m.id); if (f) { workerWaits.delete(m.id); f(m.res); } }
       else if (!run) return;
       else if (m.type === 'stream') run.out({ kind: 'stream', name: m.name, text: m.text });
       else if (m.type === 'result') run.out({ kind: 'result', text: m.text });
@@ -871,38 +1050,41 @@ def __pikko_figs():
   // ---------- runtime chip + compute sheet ----------
   function paintRuntime() {
     const nb = cur().nb; if (!nb || $('runtime').hidden) return;
-    const st = nb.runtime === 'pc' ? pc.state : nb.runtime === 'colab' || nb.runtime === 'kaggle' ? cloudState(nb.runtime) : phoneState;
-    $('rtName').textContent = RT[nb.runtime]; $('rtDot').dataset.s = st;
+    const rt = nb.runtime || 'auto';
+    const st = rt === 'pc' ? pc.state : rt === 'colab' || rt === 'kaggle' ? cloudState(rt) : phoneState;
+    const n = onlineMachines().length;
+    $('rtName').textContent = rt === 'auto' ? (n ? `Auto · ${n + 1} devices` : 'Auto') : RT[rt]; $('rtDot').dataset.s = st;
     if (!$('sheet').hidden && $('panel').querySelector('#computeSheet')) paintCompute();
   }
   $('runtime').addEventListener('click', () => openCompute());
   function openCompute() {
     openSheet('<div id="computeSheet"></div>', () => paintCompute());
-    if (cur().nb && cur().nb.runtime === 'pc' && prefs.pcCode) pcOpen();
+    if (prefs.pcCode) pcOpen();
   }
   function paintCompute() {
     const host = $('panel').querySelector('#computeSheet'); if (!host) return;
-    const nb = cur().nb; const sel = nb ? nb.runtime : 'phone';
+    const nb = cur().nb; const sel = nb ? nb.runtime || 'auto' : 'auto';
     const word = { ready: 'Ready', busy: 'Connecting', error: 'Offline', off: 'Not set up' };
-    const pill = (s, txt) => `<span class="pill" data-s="${s}"><i class="dot" data-s="${s}"></i>${esc(txt || word[s])}</span>`;
-    const row = (rt, title, line, s) => `<button class="opt" data-rt="${rt}" aria-checked="${sel === rt}"><span class="grow"><b>${title}</b><small>${line}</small></span>${pill(s)}</button>`;
+    const pill = (st, txt) => `<span class="pill" data-s="${st}"><i class="dot" data-s="${st}"></i>${esc(txt || word[st])}</span>`;
+    const row = (rt, title, line, st, txt) => `<button class="opt" data-rt="${rt}" aria-checked="${sel === rt}"><span class="grow"><b>${title}</b><small>${line}</small></span>${pill(st, txt)}</button>`;
     const gpu = `<div class="set"><span>Use a GPU</span><button class="switch" id="cGpu" role="switch" aria-checked="${!!(nb && nb.gpu)}" aria-label="Use a GPU"></button></div>`;
-    let pcPanel = '';
-    if (sel === 'pc') {
-      if (pc.state === 'ready' && pc.info) {
-        pcPanel = `<div class="conn"><b>Connected to ${esc(pc.info.host)}</b><span>Python ${esc(pc.info.python)} · your code runs in ${esc(pc.info.dir)}</span></div>
-          <div class="prow"><button class="btn" id="cPcRestart">Restart Python</button><button class="btn" id="cPcForget">Disconnect</button></div>
-          ${DEVICE === 'computer' ? `<div class="phonebox"><div id="qr" aria-label="QR code for your phone"></div><p><b>Use this computer from your phone.</b> Scan with the phone camera to open pocnote connected to it.</p></div>` : ''}`;
-      } else {
-        pcPanel = `<ol class="steps">
-          <li><b>On your computer, run this</b>
-            <div class="cmd"><code id="cCmd">${esc(AGENT_CMD)}</code><button class="btn sm" id="cCopyCmd">Copy</button></div>
-            <small>Needs Python 3.8 or newer, nothing else. On Windows, if <code>python</code> is not found, use <code>py</code>. Or <a href="pocnote.py" download>download pocnote.py</a> and run <code>python pocnote.py</code>.</small></li>
-          <li><b>Type the pairing code it shows</b>
-            <div class="pair"><input id="cCode" value="${esc(prefs.pcCode ? niceCode(prefs.pcCode) : '')}" placeholder="ABCDE-FGHJK" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Pairing code"><button class="btn primary" id="cPair">Connect</button></div></li></ol>
-          ${prefs.pcCode ? `<p class="note" data-s="${pc.state}">${esc(pc.note)}</p><div class="prow"><button class="btn" id="cPcForget">Forget this computer</button></div>` : ''}`;
-      }
-    }
+    if (!prefs.pcCode) { prefs.pcCode = rnd(10, WS_CHARS); prefs.wsKey = rnd(32, KEY_CHARS); savePrefs(); setTimeout(pcOpen, 0); } // every app gets a workspace, so the join command is ready
+    const ms = [...pc.machines.values()].filter((m) => m.host);
+    const legacy = !!prefs.pcCode && !prefs.wsKey;
+    const machinesHtml = `<div class="mlist">
+        <div class="mrow"><span class="grow"><b>${esc(LOCAL[1])}</b><small>${esc(phoneInfo || 'Python in the browser')}. Runs first, works offline.</small></span>${pill(phoneState)}</div>
+        ${ms.map((m) => `<div class="mrow"><span class="grow"><b>${esc(m.host)}</b><small>${esc(machineLine(m))}</small></span>${pill(m.online ? 'ready' : 'error', m.online ? 'Online' : 'Offline')}</div>`).join('')}
+      </div>
+      <details class="howto addm"${ms.length ? '' : ' open'}><summary>${ms.length ? 'Add another machine' : 'Add a computer or GPU machine'}</summary>
+        ${legacy ? `<p>This notebook is linked with a pairing code, which holds one machine. <button class="btn sm" id="cNewWs">Make a workspace for many machines</button></p>` : `
+        <p>Run this on the machine, in any terminal. It joins your workspace by itself: nothing to type back here. It works on your PC, a lab server, or a rented GPU machine (RunPod, Nebius, Lambda, Vast and others).</p>
+        <div class="cmd"><code id="cCmd">${esc(prefs.wsKey ? joinCmd() : '')}</code><button class="btn sm" id="cCopyCmd">Copy</button></div>
+        <small>Needs Python 3.8 or newer. On Windows, if <code>python</code> is not found, use <code>py</code>. Keep this command private: it lets a machine join your workspace.</small>`}
+        <details class="howto"><summary>Have a pairing code instead?</summary>
+          <div class="pair"><input id="cCode" value="${esc(legacy ? niceCode(prefs.pcCode) : '')}" placeholder="ABCDE-FGHJK" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Pairing code"><button class="btn primary" id="cPair">Connect</button></div></details>
+        ${prefs.pcCode ? `<div class="prow"><button class="btn" id="cPcRestart">Restart Python on machines</button><button class="btn" id="cPcForget">${legacy ? 'Forget this computer' : 'Leave this workspace'}</button></div>` : ''}
+        ${prefs.pcCode && DEVICE === 'computer' ? `<div class="phonebox"><div id="qr" aria-label="QR code for your phone"></div><p><b>Use these machines from your phone.</b> Scan with the phone camera to open pocnote linked to them.</p></div>` : ''}
+      </details>`;
     let kgPanel = '';
     if (sel === 'kaggle') {
       kgPanel = prefs.kaggleUser
@@ -912,14 +1094,14 @@ def __pikko_figs():
           <li><b>Create a token on Kaggle</b><div class="prow"><a class="btn" href="https://www.kaggle.com/settings" target="_blank" rel="noopener">Open Kaggle settings</a></div>
             <small>Under <b>API</b>, choose <b>Generate New Token</b> and copy it.</small></li>
           <li><b>Paste it here</b><div class="pair"><input id="cKgTok" type="password" placeholder="KGAT_…" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Kaggle token"><button class="btn primary" id="cKgGo">${kg.busy ? 'Checking…' : 'Connect'}</button></div>
-            <small>The token stays in this browser. pocnote uses it only to run your cells on Kaggle.</small></li></ol>
+            <small>The token stays in this browser. Auto uses Kaggle only when a cell needs a GPU and none of your machines has one.</small></li></ol>
           ${kg.error ? `<p class="note" data-s="error">${esc(kg.error)}</p>` : ''}`;
     }
     let coPanel = '';
     if (sel === 'colab') {
       const can = !!GOOGLE_CLIENT_ID || !!testToken();
       coPanel = !can
-        ? '<p class="note">Colab needs Google sign-in, which is not switched on in this version of pocnote yet. Use Your computer or Kaggle for now.</p>'
+        ? '<p class="note">Colab needs Google sign-in, which is not switched on in this version of pocnote yet. Use your machines or Kaggle for now.</p>'
         : colabSignedIn()
           ? `<div class="conn"><b>Signed in to Google</b><span>${colab.tier ? `Colab plan: ${esc(colab.tier.replace(/^SUBSCRIPTION_TIER_/, '').toLowerCase())}. ` : ''}Each notebook gets its own Colab session, so variables carry between cells.</span></div>${gpu}
             <div class="prow">${colab.rt ? '<button class="btn" id="cCoStop">Stop Colab runtime</button>' : ''}<button class="btn" id="cCoOut">Sign out</button></div>`
@@ -927,31 +1109,43 @@ def __pikko_figs():
             <small class="dim">Uses Google's official Colab API. Your Colab plan's limits apply.</small>
             ${colab.error ? `<p class="note" data-s="error">${esc(colab.error)}</p>` : ''}`;
     }
-    host.innerHTML = `<h2>Where code runs</h2><p>${nb ? 'For this notebook. A cell can pick its own from its menu.' : ''}</p>
-      ${row('phone', LOCAL[1], DEVICE === 'computer' ? 'Python inside this browser. Works offline.' : 'Python on this device. Works offline.', phoneState)}
-      ${row('pc', 'Your computer', 'Your own Python, files and packages. Works from anywhere.', pc.state)}${sel === 'pc' ? `<div class="pcbox">${pcPanel}</div>` : ''}
+    const online = onlineMachines().length;
+    // keep what the user opened: the sheet redraws when machines come and go
+    const wasOpen = new Map([...host.querySelectorAll('details')].map((d) => [d.querySelector('summary')?.textContent, d.open]));
+    const typing = host.contains(document.activeElement) && document.activeElement.id ? { id: document.activeElement.id, v: document.activeElement.value } : null;
+    host.innerHTML = `<h2>Where code runs</h2>
+      ${row('auto', 'Auto <span class="rec">Recommended</span>', `Each cell runs ${DEVICE === 'computer' ? 'in this browser' : `on this ${DEVICE}`} first, and moves to a machine when it needs a GPU, a package or more memory. Its variables go with it.`, online ? 'ready' : phoneState, online ? `${online + 1} devices` : 'Ready')}
+      <div class="pcbox mbox">${machinesHtml}</div>
+      <details class="howto adv"${sel !== 'auto' ? ' open' : ''}><summary>Choose one place instead</summary>
+      ${row('phone', `Only ${LOCAL[1].toLowerCase()}`, 'Never leaves this device.', phoneState)}
+      ${row('pc', 'Only my machines', 'The best online machine runs every cell.', pc.state)}
       ${row('kaggle', 'Kaggle', 'Free GPUs for long jobs, run as batch jobs.', cloudState('kaggle'))}${sel === 'kaggle' ? `<div class="pcbox">${kgPanel}</div>` : ''}
       ${row('colab', 'Google Colab', 'Google’s machines; variables carry between cells.', cloudState('colab'))}${sel === 'colab' ? `<div class="pcbox">${coPanel}</div>` : ''}
+      ${sel !== 'kaggle' ? `<details class="howto"><summary>Kaggle for GPU cells</summary><p>Connect Kaggle and Auto uses it when a cell needs a GPU and no machine has one.</p><button class="btn" data-rt="kaggle">Set up Kaggle</button></details>` : ''}
+      </details>
       <details class="howto adv"><summary>More</summary>
       <div class="set"><span>Restart Python ${DEVICE === 'computer' ? 'in this browser' : `on this ${DEVICE}`}</span><button class="btn sm" id="cRestart">Restart</button></div>
       <div class="set"><span>Log run timings (never code)</span><button class="switch" id="cLog" role="switch" aria-checked="${prefs.logging}" aria-label="Log runs"></button></div>
       ${runLog.length ? `<p style="margin-top:8px">${plural(runLog.length, 'run')} logged on this ${DEVICE === 'computer' ? 'browser' : DEVICE}.</p><div class="prow"><button class="btn" id="cCopy">Copy log</button><button class="btn" id="cClear">Clear</button></div>` : ''}</details>`;
+    host.querySelectorAll('details').forEach((d) => { const k = d.querySelector('summary')?.textContent; if (wasOpen.has(k)) d.open = wasOpen.get(k); });
+    if (typing) { const el = host.querySelector(`#${typing.id}`); if (el) { if (typing.v != null && 'value' in el) el.value = typing.v; el.focus(); } }
     const q = (id) => host.querySelector(id);
     host.querySelectorAll('[data-rt]').forEach((b) => b.addEventListener('click', () => {
       if (!nb) return; nb.runtime = b.dataset.rt; touch(cur().p, nb); paintRuntime(); paintCompute(); paintCells();
-      if (nb.runtime === 'pc' && prefs.pcCode) pcOpen();
+      if (prefs.pcCode) pcOpen();
     }));
     const pair = () => {
       const code = normCode(q('#cCode').value);
       if (!CODE_OK.test(code)) { toast('A pairing code has 10 letters and numbers, like ABCDE-FGHJK.'); return; }
-      if (prefs.pcCode !== code) { pcForget(); prefs.pcCode = code; savePrefs(); }
+      if (prefs.pcCode !== code || prefs.wsKey) { pcForget(); prefs.pcCode = code; savePrefs(); }
       pcOpen(); paintCompute();
     };
     q('#cPair')?.addEventListener('click', pair);
     q('#cCode')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') pair(); });
-    q('#cCopyCmd')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(AGENT_CMD); toast('Copied. Paste it into a terminal on your computer.'); } catch { toast('The browser blocked copying. Select the command and copy it.'); } });
+    q('#cCopyCmd')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(joinCmd()); toast('Copied. Paste it into a terminal on the machine. It shows up here when it joins.'); } catch { toast('The browser blocked copying. Select the command and copy it.'); } });
+    q('#cNewWs')?.addEventListener('click', () => { newWorkspace(); paintCompute(); toast('Workspace made. Run the new command on each machine, including the one you had.', 6000); });
     q('#cPcForget')?.addEventListener('click', () => { pcForget(); paintCompute(); });
-    q('#cPcRestart')?.addEventListener('click', () => restartRuntime());
+    q('#cPcRestart')?.addEventListener('click', () => { const on = onlineMachines(); if (!on.length) { toast(OFFLINE, 5000); return; } on.forEach((m) => pcSend({ t: 'restart' }, null, m.aid)); places.clear(); toast('Python on your machines restarted. Their variables were cleared.'); });
     const kgGo = () => { const v = q('#cKgTok').value.trim(); if (!v) { toast('Paste your Kaggle token first.'); return; } kaggleConnect(v); };
     q('#cKgGo')?.addEventListener('click', kgGo);
     q('#cKgTok')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') kgGo(); });
@@ -962,7 +1156,7 @@ def __pikko_figs():
     q('#cGpu')?.addEventListener('click', () => { if (!nb) return; nb.gpu = !nb.gpu; touch(cur().p, nb); paintCompute(); });
     const qr = q('#qr');
     if (qr) loadScript('https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js').then(() => {
-      qr.textContent = ''; new QRCode(qr, { text: `${location.origin}${location.pathname}#pc=${prefs.pcCode}`, width: 148, height: 148, colorDark: '#000000', colorLight: '#ffffff' });
+      qr.textContent = ''; new QRCode(qr, { text: `${location.origin}${location.pathname}${prefs.wsKey ? `#ws=${prefs.pcCode}.${prefs.wsKey}` : `#pc=${prefs.pcCode}`}`, width: 148, height: 148, colorDark: '#000000', colorLight: '#ffffff' });
     }).catch(() => { qr.textContent = ''; });
     q('#cRestart').addEventListener('click', () => { worker && worker.terminate(); phoneRuns.clear(); startWorker(); toast('Python restarted. Its variables were cleared.'); });
     q('#cLog').addEventListener('click', (e) => { prefs.logging = !prefs.logging; savePrefs(); e.currentTarget.setAttribute('aria-checked', prefs.logging); });
@@ -1136,13 +1330,17 @@ def __pikko_figs():
   async function runRange(from, to) { commitEditor(); for (const c of cur().nb.cells.slice(from, to)) if (c.type === 'code' && c.src.trim()) { if (!(await runCell(c))) break; } }
   async function interruptRun() {
     const c = openCell(); const where = c ? target(c) : cur().nb.runtime;
-    if (where === 'pc') { if (pc.online) { pcSend({ t: 'interrupt' }); toast('Stopping the run on your computer.'); } return; }
+    const on = [...runningOn.entries()].find(([id]) => !c || id === c.id);
+    if (on) { const m = pc.machines.get(on[1]); pcSend({ t: 'interrupt' }, null, on[1]); toast(`Stopping the run on ${(m && m.host) || 'your machine'}.`); return; }
+    if (where === 'pc') { toast('Nothing is running on your machines.'); return; }
     if (where === 'colab' || where === 'kaggle') { toast(where === 'kaggle' ? 'Kaggle jobs run to the end. Stop it on kaggle.com if you need to.' : 'Colab runs cannot be stopped from here yet. Stop the runtime in Where code runs.', 5000); return; }
     restartRuntime(true);
   }
   async function restartRuntime(fromStop = false) {
     const where = cur().nb.runtime;
-    if (where === 'pc' && !fromStop) { if (!pc.online) { toast(OFFLINE, 5000); return; } pcSend({ t: 'restart' }); toast('Python on your computer restarted. Its variables were cleared.'); return; }
+    if (where === 'pc' && !fromStop) { if (!pc.online) { toast(OFFLINE, 5000); return; } for (const m of onlineMachines()) pcSend({ t: 'restart' }, null, m.aid); places.delete(cur().nb.id); toast('Python on your machines restarted. Their variables were cleared.'); return; }
+    if (where === 'auto' && !fromStop) for (const m of onlineMachines()) pcSend({ t: 'restart' }, null, m.aid);
+    places.delete(cur().nb.id);
     worker && worker.terminate(); phoneRuns.clear(); startWorker();
     toast(fromStop ? 'Python in this browser cannot pause mid-run, so it was restarted. Its variables were cleared.' : 'Python restarted. Its variables were cleared.', 5000);
   }
@@ -1226,7 +1424,7 @@ def __pikko_figs():
     for (const m of src.matchAll(/\bfor\s+([A-Za-z_]\w*)\s+in\b/g)) names.add(m[1]);
     return names;
   }
-  const kernelCompleters = { phone: (tok, line) => completeBrowser(tok, line), pc: (tok) => completePcAt(tok) };
+  const kernelCompleters = { auto: (tok, line) => completeBrowser(tok, line), phone: (tok, line) => completeBrowser(tok, line), pc: (tok) => completePcAt(tok) };
   async function refresh() {
     const c = openCell();
     if (!ed || !c || c.type !== 'code') { closeComp(); sug.commentHint = false; paint(); return; }
@@ -1321,12 +1519,81 @@ def __pikko_figs():
   function next() { if (aiSug) { aiSug = null; stats.rejected++; saveStats(); paint(); } }
   // ---------- AI: one place to talk to a model, through your computer or directly ----------
   const AI_SETUP_HINT = 'Set up AI in Customise > AI: a model on your computer, or any OpenAI-compatible AI service.';
-  const aiReady = () => prefs.ai && (prefs.aiVia === 'direct' ? !!(prefs.aiUrl && prefs.aiModel) : !!(pc.online && pc.info && pc.info.llm));
+  // The built-in model runs on this device (WebGPU). Chosen from current open-weight models that run in a
+  // browser, by published coding scores and download size (see docs/AI-MODELS.md).
+  const AI_MODELS = [
+    { key: 'gemma-4-e2b', name: 'Gemma 4 E2B', by: 'Google', gb: 3.4, id: 'onnx-community/gemma-4-E2B-it-ONNX', cls: 'Gemma4ForConditionalGeneration', dtype: 'q4f16', fam: 'gemma',
+      note: 'Strongest at code of the models that run in a browser: LiveCodeBench v6 44% (Google’s figure).' },
+    { key: 'gemma-4-e2b-mobile', name: 'Gemma 4 E2B, phone build', by: 'Google', gb: 2.6, id: 'onnx-community/gemma-4-E2B-it-qat-mobile-ONNX', cls: 'Gemma4ForConditionalGeneration',
+      dtype: { embed_tokens: 'q2f16', decoder_model_merged: 'q2f16', vision_encoder: 'fp16', audio_encoder: 'q2f16' }, fam: 'gemma', note: 'The same model, trained to work at 2 bits for phones.' },
+    { key: 'qwen3.5-2b', name: 'Qwen3.5 2B', by: 'Alibaba', gb: 1.6, id: 'onnx-community/Qwen3.5-2B-ONNX-OPT', cls: 'Qwen3_5ForConditionalGeneration',
+      dtype: { embed_tokens: 'q4f16', vision_encoder: 'q4f16', decoder_model_merged: 'q4f16' }, fam: 'qwen', note: 'Half the download. A little weaker at code.' },
+    { key: 'qwen3.5-0.8b', name: 'Qwen3.5 0.8B', by: 'Alibaba', gb: 0.65, id: 'onnx-community/Qwen3.5-0.8B-ONNX-OPT', cls: 'Qwen3_5ForConditionalGeneration',
+      dtype: { embed_tokens: 'q4f16', vision_encoder: 'q4f16', decoder_model_merged: 'q4f16' }, fam: 'qwen', note: 'Smallest and fastest. Weak at writing code; fine for explaining it.' },
+  ];
+  const recModel = () => (DEVICE === 'computer' ? 'gemma-4-e2b' : (navigator.deviceMemory || 4) >= 8 ? 'gemma-4-e2b-mobile' : 'qwen3.5-2b');
+  const localModel = () => AI_MODELS.find((m) => m.key === prefs.aiLocal) || AI_MODELS.find((m) => m.key === recModel());
+  let webgpu = null; // null until checked
+  (async () => {
+    try { webgpu = !!(navigator.gpu && await navigator.gpu.requestAdapter()); } catch { webgpu = false; }
+    applyPrefs();
+  })();
+  const machineLlm = () => onlineMachines().find((m) => m.llm);
+  // AI shows only where it can work: never a button that does nothing.
+  const aiShown = () => prefs.ai && (prefs.aiVia === 'builtin' ? webgpu !== false : prefs.aiVia === 'direct' ? !!(prefs.aiUrl && prefs.aiModel) : !!machineLlm());
+  const aiReady = () => prefs.ai && (prefs.aiVia === 'builtin' ? webgpu !== false && (ai.state === 'ready' || prefs.aiLocalReady === localModel().key)
+    : prefs.aiVia === 'direct' ? !!(prefs.aiUrl && prefs.aiModel) : !!machineLlm());
+  const ai = { w: null, state: 'off', p: 0, err: '', key: '', waits: new Map(), load: null };
+  function aiWorker() {
+    if (ai.w) return ai.w;
+    ai.w = new Worker('aiworker.js', { type: 'module' });
+    ai.w.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === 'progress') { ai.p = m.p; paintAiProgress(); }
+      else if (m.type === 'ready') { ai.state = 'ready'; ai.key = m.key; ai.p = 100; prefs.aiLocalReady = m.key; savePrefs(); if (ai.load) { ai.load.res(); ai.load = null; } }
+      else if (m.type === 'token') { const w = ai.waits.get(m.id); if (w && w.onToken) w.onToken(m.t); }
+      else if (m.type === 'done') { const w = ai.waits.get(m.id); if (w) { ai.waits.delete(m.id); w.res(m.text); } }
+      else if (m.type === 'error') {
+        const w = m.id && ai.waits.get(m.id);
+        if (w) { ai.waits.delete(m.id); w.rej(new Error(aiFriendly(m.text))); }
+        else { ai.state = 'error'; ai.err = aiFriendly(m.text); if (ai.load) { ai.load.rej(new Error(ai.err)); ai.load = null; } paintAiProgress(); }
+      }
+    };
+    ai.w.onerror = () => { ai.state = 'error'; ai.err = 'The coding model could not start in this browser.'; if (ai.load) { ai.load.rej(new Error(ai.err)); ai.load = null; } };
+    return ai.w;
+  }
+  const aiFriendly = (t) => (/webgpu|adapter|GPU/i.test(t) ? 'This device’s GPU could not run the model. Try a smaller model, or use one on your machine.' : /fetch|network|Failed to load/i.test(t) ? 'The model download stopped. Check your connection and try again; finished parts are kept.' : /memory|OOM|allocation/i.test(t) ? 'Not enough memory for this model here. Choose a smaller one.' : t);
+  function aiLoad() {
+    const cfg = localModel();
+    if (ai.state === 'ready' && ai.key === cfg.key) return Promise.resolve();
+    if (ai.load) return ai.load.p;
+    ai.state = 'loading'; ai.err = ''; ai.p = 0;
+    let res, rej; const p = new Promise((a, b) => { res = a; rej = b; }); ai.load = { p, res, rej };
+    aiWorker().postMessage({ type: 'load', cfg });
+    return p;
+  }
+  async function localChat(messages, maxTokens, onToken) {
+    await aiLoad();
+    return new Promise((res, rej) => { const id = uid(); ai.waits.set(id, { res, rej, onToken }); aiWorker().postMessage({ type: 'chat', id, cfg: localModel(), messages, max: maxTokens }); });
+  }
+  function paintAiProgress() {
+    const b = $('panel') && $('panel').querySelector('[data-aiload]'); if (!b) return;
+    b.textContent = ai.state === 'loading' ? `Downloading… ${Math.round(ai.p)}%` : ai.state === 'error' ? 'Try again' : `Download (${localModel().gb} GB, once)`;
+    b.disabled = ai.state === 'loading';
+    const bar = $('panel').querySelector('.aibar i'); if (bar) bar.style.width = `${Math.round(ai.p)}%`;
+    const er = $('panel').querySelector('#aiErr'); if (er) er.textContent = ai.state === 'error' ? ai.err : '';
+  }
   async function chat(messages, maxTokens = 500) {
     if (!prefs.ai) throw new Error('AI is off. Turn it on in Customise > AI.');
+    if (prefs.aiVia === 'builtin') {
+      if (webgpu === false) throw new Error('This browser has no WebGPU, so the coding model cannot run on this device. Use a model on one of your machines (Customise > AI).');
+      const t = await localChat(messages, maxTokens);
+      if (!t) throw new Error('The model returned nothing. Try again.');
+      return t;
+    }
     let r;
     if (prefs.aiVia === 'direct') {
-      if (!prefs.aiUrl || !prefs.aiModel) throw new Error(AI_SETUP_HINT);
+      if (!prefs.aiUrl || !prefs.aiModel) throw new Error('Set the AI service address and model in Customise > AI.');
       const url = `${prefs.aiUrl.trim().replace(/\/+$/, '')}/chat/completions`;
       try {
         r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(prefs.aiKey ? { Authorization: `Bearer ${prefs.aiKey.trim()}` } : {}) },
@@ -1335,8 +1602,9 @@ def __pikko_figs():
       if (!r.ok) throw new Error(`The AI service answered ${r.status}${r.status === 401 || r.status === 403 ? ': check the API key' : r.status === 404 ? ': check the address and model name' : r.status === 429 ? ': too many requests, wait a moment' : ''}.`);
     } else {
       await pcReady();
-      if (!pc.info.llm) throw new Error('Your computer has no AI model set. Start pocnote there with POCNOTE_LLM set (for example POCNOTE_LLM=http://127.0.0.1:8000/v1), or choose "AI service".');
-      r = { json: () => pcChat({ temperature: 0.2, max_tokens: maxTokens, messages }) };
+      const m = machineLlm();
+      if (!m) throw new Error('None of your machines has an AI model set. Start pocnote there with POCNOTE_LLM set to the model’s address, for example POCNOTE_LLM=http://127.0.0.1:8080/v1.');
+      r = { json: () => pcChat({ temperature: 0.2, max_tokens: maxTokens, messages }, m.aid) };
     }
     const j = await r.json();
     const text = ((j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '').trim();
@@ -1347,17 +1615,30 @@ def __pikko_figs():
   function aiSetupHtml() {
     const seg = (key, opts) => `<span class="seg">${opts.map(([v, l]) => `<button data-aik="${key}" data-v="${v}" aria-pressed="${prefs[key] === v}">${l}</button>`).join('')}</span>`;
     const field = (key, label, ph, type = 'text') => `<label class="field"><span>${label}</span><input data-aif="${key}" type="${type}" value="${esc(prefs[key] || '')}" placeholder="${ph}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>`;
+    const cfg = localModel(); const rec = recModel();
+    const here = ai.state === 'ready' && ai.key === cfg.key;
+    const builtin = webgpu === false
+      ? '<p class="note" data-s="error">This browser has no WebGPU, so a model cannot run on this device. Use a model on one of your machines, or turn AI off.</p>'
+      : `<div class="aimodels">${AI_MODELS.map((m) => `<button class="opt" data-aimodel="${m.key}" aria-checked="${m.key === cfg.key}"><span class="grow"><b>${m.name}</b><small>${m.by} · ${m.gb} GB download · ${m.note}${m.key === rec ? ' <span class="rec">Best for this device</span>' : ''}</small></span></button>`).join('')}</div>
+        ${here ? '<p class="note" data-s="ready">Loaded on this device and ready.</p>'
+          : prefs.aiLocalReady === cfg.key ? '<p class="note">Downloaded. It loads when you first ask AI.</p>'
+            : `<div class="prow"><button class="btn primary" data-aiload></button></div><div class="aibar"><i style="width:${Math.round(ai.p)}%"></i></div>`}
+        <small class="dim" id="aiErr"></small><small class="dim">Runs on this device with WebGPU, so your code never leaves it. The download happens once.</small>`;
     return `<div class="set"><span>AI</span><button class="switch" data-aisw role="switch" aria-checked="${!!prefs.ai}" aria-label="AI"></button></div>
-      ${prefs.ai ? `<div class="set"><span>Model from</span>${seg('aiVia', [['pc', 'My computer'], ['direct', 'AI service']])}</div>
-      ${prefs.aiVia === 'direct'
-        ? `${field('aiUrl', 'Address', 'https://openrouter.ai/api/v1  or  http://127.0.0.1:8000/v1')}${field('aiModel', 'Model', 'for example qwen/qwen-2.5-coder-32b-instruct')}${field('aiKey', 'API key (if the service needs one)', 'kept in this browser only', 'password')}`
-        : `<p>Uses a model running on your connected computer, for example vLLM or Ollama. Start pocnote there with POCNOTE_LLM set to the model's address, for example <code>POCNOTE_LLM=http://127.0.0.1:8000/v1</code>.</p>`}
-      <div class="prow"><button class="btn" data-aitest>Test AI</button><span class="aistate" id="aiState">${aiReady() ? 'Ready' : ''}</span></div>` : ''}`;
+      ${prefs.ai ? `<div class="set"><span>Model runs</span>${seg('aiVia', [['builtin', 'On this device'], ['pc', 'On my machine'], ['direct', 'AI service']])}</div>
+      ${prefs.aiVia === 'builtin' ? builtin
+        : prefs.aiVia === 'direct'
+          ? `${field('aiUrl', 'Address', 'https://openrouter.ai/api/v1  or  http://127.0.0.1:8000/v1')}${field('aiModel', 'Model', 'for example qwen/qwen3.7-flash')}${field('aiKey', 'API key (if the service needs one)', 'kept in this browser only', 'password')}`
+          : `<p>Uses a model served on one of your machines (llama.cpp, Ollama or vLLM). Start pocnote there with <code>POCNOTE_LLM</code> set to the model’s address, for example <code>POCNOTE_LLM=http://127.0.0.1:8080/v1</code>. A strong small choice is K2-Horizon-0.9B (GGUF, 0.7 GB).</p>`}
+      ${prefs.aiVia !== 'builtin' ? `<div class="prow"><button class="btn" data-aitest>Test AI</button><span class="aistate" id="aiState">${aiReady() ? 'Ready' : ''}</span></div>` : ''}` : ''}`;
   }
   function bindAiSetup(host, repaint) {
     host.querySelectorAll('[data-aisw]').forEach((b) => b.addEventListener('click', () => { prefs.ai = !prefs.ai; savePrefs(); repaint(); }));
     host.querySelectorAll('[data-aik]').forEach((b) => b.addEventListener('click', () => { prefs[b.dataset.aik] = b.dataset.v; savePrefs(); repaint(); }));
     host.querySelectorAll('[data-aif]').forEach((i) => i.addEventListener('change', () => { prefs[i.dataset.aif] = i.value.trim(); savePrefs(); }));
+    host.querySelectorAll('[data-aimodel]').forEach((b) => b.addEventListener('click', () => { if (ai.state === 'loading') { toast('Wait for the current download to finish.'); return; } prefs.aiLocal = b.dataset.aimodel; savePrefs(); repaint(); }));
+    host.querySelectorAll('[data-aiload]').forEach((b) => b.addEventListener('click', () => { aiLoad().then(() => { toast(`${localModel().name} is ready on this device.`); repaint(); }).catch(() => paintAiProgress()); paintAiProgress(); }));
+    paintAiProgress();
     host.querySelectorAll('[data-aitest]').forEach((b) => b.addEventListener('click', async () => {
       host.querySelectorAll('[data-aif]').forEach((i) => { prefs[i.dataset.aif] = i.value.trim(); }); savePrefs();
       const st = host.querySelector('#aiState'); st.textContent = 'Testing…';
@@ -1373,12 +1654,12 @@ def __pikko_figs():
     const failed = (outputs.get(c.id)?.items || []).some((i) => i.kind === 'error' || i.name === 'stderr');
     const others = () => cur().nb.cells.filter((k) => k !== c && k.type === 'code').map((k) => k.src).join('\n\n').slice(-6000);
     const paint = () => {
-      const ready = prefs.ai && (prefs.aiVia === 'direct' ? prefs.aiUrl && prefs.aiModel : true);
+      const ready = aiReady();
       openSheet(`<h2>AI for this cell</h2>
         ${ready ? `<textarea id="aiAsk" rows="3" placeholder="Describe what this cell should do, for example: plot the marks as a line chart"></textarea>
         <div class="prow aiacts"><button class="btn primary" data-act="write">Write code</button><button class="btn" data-act="explain">Explain</button>${failed ? '<button class="btn" data-act="fix">Fix error</button>' : ''}<button class="btn" data-act="complete">Complete at cursor</button></div>
         <div id="aiOut"></div><details class="howto"><summary>AI settings</summary><div id="aiSet">${aiSetupHtml()}</div></details>`
-        : `<p>AI is not set up yet. Choose where the model comes from.</p><div id="aiSet">${aiSetupHtml()}</div>`}`);
+        : `<p>${prefs.aiVia === 'builtin' ? 'pocnote’s coding model runs on this device. Download it once to use AI.' : 'AI is not set up yet. Choose where the model comes from.'}</p><div id="aiSet">${aiSetupHtml()}</div>`}`);
       const host = $('panel'); bindAiSetup(host, paint);
       host.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => act(b.dataset.act)));
     };
@@ -1413,12 +1694,13 @@ def __pikko_figs():
       } catch (err) { out.innerHTML = `<p class="err">${esc(friendly(err))}</p>`; }
     }
     paint();
-    if (prefs.aiVia !== 'direct' && prefs.pcCode) pcOpen();
+    if (prefs.aiVia === 'pc' && prefs.pcCode) pcOpen();
   }
 
   async function askAI() {
     const c = openCell(); if (!ed || !c || c.type !== 'code') return;
-    if (!prefs.ai) { toast('AI is off. Turn it on in Customise > AI.'); return; }
+    if (!aiShown()) return;
+    if (!aiReady()) { openAI(); return; }
     const x = context(); const others = cur().nb.cells.filter((k) => k !== c && k.type === 'code').map((k) => k.src).join('\n\n');
     const idx = ed.indexFromPos(x.cur); const val = ed.getValue();
     const fromComment = sug.commentHint;
@@ -1459,11 +1741,18 @@ def __pikko_figs():
   applyPrefs();
   // A link like #pc=ABCDEFGHJK comes from pocnote on a computer (its printout or QR code). Save it, drop it from the address bar, connect.
   function takeConnectLink() {
+    const w = location.hash.match(/^#ws=([A-HJ-NP-Z2-9]{10})\.([A-Za-z0-9]{20,64})$/);
+    if (w) {
+      history.replaceState(null, '', location.pathname);
+      if (prefs.pcCode !== w[1]) { pcForget(); prefs.pcCode = w[1]; prefs.wsKey = w[2]; savePrefs(); }
+      pcReady().then(() => toast(`Linked to your workspace: ${machinesNote().replace(/^Connected to /, '')}.`, 6000)).catch(() => toast('Linked to your workspace. Your machines show up when they are online.', 6000));
+      return true;
+    }
     const m = location.hash.match(/^#pc=([A-Za-z0-9-]+)$/); if (!m) return false;
     history.replaceState(null, '', location.pathname);
     const code = normCode(m[1]); if (!CODE_OK.test(code)) { toast('That link has a broken pairing code. Type the code instead.'); return true; }
     if (prefs.pcCode !== code) { pcForget(); prefs.pcCode = code; savePrefs(); }
-    pcReady().then(() => toast(`Connected to ${pc.info.host}. Choose "Your computer" from the chip at the top of a notebook to run code there.`, 6000))
+    pcReady().then(() => toast(`Connected to ${machinesNote().replace(/^Connected to /, '')}. Auto sends cells there when they need it.`, 6000))
       .catch((err) => toast(friendly(err), 8000));
     return true;
   }

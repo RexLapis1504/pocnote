@@ -42,7 +42,7 @@ with sync_playwright() as p:
     page.wait_for_selector(".cell")
     check("welcome text speaks keyboard", "Tab" in cells(page).nth(0).inner_text())
     check("back arrow names the project", page.locator("#back").inner_text().strip() == "Getting started")
-    check("runtime chip says Browser", page.locator("#rtName").inner_text() == "Browser")
+    check("runtime chip says Auto", page.locator("#rtName").inner_text().startswith("Auto"))
 
     # Completions come from the running Python, not guesses
     cells(page).nth(1).click()

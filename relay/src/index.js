@@ -1,7 +1,7 @@
 // pocnote relay: one small Cloudflare Worker that every pocnote user shares.
 //
-// 1. /link   WebSocket rooms. A user's computer (pocnote.py) and their pocnote app meet in a
-//            room named by a pairing code. Each code is its own Durable Object, so users
+// 1. /link   WebSocket rooms. A user's machines (pocnote.py) and their pocnote apps meet in a
+//            room named by a workspace code. Each code is its own Durable Object, so users
 //            never see each other's traffic. Nothing is stored except the room's key.
 // 2. /kaggle Passes a few Kaggle API calls through with the user's own Kaggle token.
 // 3. /colab  Passes Colab API calls through with the user's own Google sign-in.
@@ -85,11 +85,14 @@ export default {
   },
 };
 
-// One room per pairing code: the computer ("agent") and any number of the user's apps.
+// One room per workspace code: any number of machines ("agents") that share the workspace key,
+// and up to 8 of the user's apps. Each machine has its own id, so apps can pick where code runs.
+const AID_RE = /^[a-z0-9]{4,16}$/;
 export class Room {
   constructor(state) { this.state = state; }
 
   sockets(role) { return this.state.getWebSockets(role); }
+  agentIds() { return [...new Set(this.sockets('agent').map((s) => (s.deserializeAttachment() || {}).aid).filter(Boolean))]; }
 
   async fetch(request) {
     const url = new URL(request.url);
@@ -98,24 +101,27 @@ export class Room {
     const [client, server] = Object.values(pair);
 
     if (role === 'agent') {
-      // The first computer to use a code sets its key; only that computer can use the code again.
+      // The first machine sets the workspace key; every machine that knows the key may join.
       const key = url.searchParams.get('key') || '';
+      const aid = (url.searchParams.get('aid') || 'main').toLowerCase();
       if (key.length < 20) return new Response('Missing key.', { status: 400 });
+      if (!AID_RE.test(aid)) return new Response('Bad machine id.', { status: 400 });
       const saved = await this.state.storage.get('key');
       if (saved && saved !== key) return new Response('This pairing code belongs to another computer.', { status: 409 });
       if (!saved) await this.state.storage.put('key', key);
-      for (const old of this.sockets('agent')) { try { old.close(4000, 'replaced'); } catch { /* gone */ } }
-      this.state.acceptWebSocket(server, ['agent']);
-      server.serializeAttachment({ role: 'agent' });
-      for (const app of this.sockets('app')) this.send(app, { t: 'agent', on: true });
+      // the same machine reconnecting replaces its old link
+      for (const old of this.state.getWebSockets(`agent:${aid}`)) { try { old.close(4000, 'replaced'); } catch { /* gone */ } }
+      if (this.agentIds().filter((a) => a !== aid).length >= 32) return new Response('Too many machines in this workspace.', { status: 429 });
+      this.state.acceptWebSocket(server, ['agent', `agent:${aid}`]);
+      server.serializeAttachment({ role: 'agent', aid });
+      for (const app of this.sockets('app')) this.send(app, { t: 'agent', on: true, aid });
     } else {
       if (this.sockets('app').length >= 8) return new Response('Too many devices on this code.', { status: 429 });
       const appId = crypto.randomUUID().slice(0, 8);
       this.state.acceptWebSocket(server, ['app', `app:${appId}`]);
       server.serializeAttachment({ role: 'app', id: appId });
-      const agentOn = this.sockets('agent').length > 0;
-      // tell the app who it is and whether the computer is online
-      queueMicrotask(() => this.send(server, { t: 'welcome', you: appId, agent: agentOn }));
+      const agents = this.agentIds();
+      queueMicrotask(() => this.send(server, { t: 'welcome', you: appId, agent: agents.length > 0, agents }));
       for (const a of this.sockets('agent')) this.send(a, { t: 'app', on: true, from: appId, ua: (request.headers.get('User-Agent') || '').slice(0, 160) });
     }
     return new Response(null, { status: 101, webSocket: client });
@@ -130,11 +136,16 @@ export class Room {
     let m; try { m = JSON.parse(message); } catch { return; }
     if (me.role === 'app') {
       m.from = me.id;
-      const agents = this.sockets('agent');
-      if (!agents.length) { this.send(ws, { t: 'error', id: m.id, text: 'Your computer is offline. Start pocnote on it again.' }); return; }
-      for (const a of agents) this.send(a, m);
+      const to = m.to; delete m.to;
+      let targets;
+      if (to) targets = this.state.getWebSockets(`agent:${String(to).toLowerCase()}`);
+      else if (m.t === 'hello') targets = this.sockets('agent');
+      else targets = this.sockets('agent').slice(0, 1);
+      if (!targets.length) { this.send(ws, { t: 'error', id: m.id, aid: to || null, text: to ? 'That machine is offline. Start pocnote on it again.' : 'Your computer is offline. Start pocnote on it again.' }); return; }
+      for (const a of targets) this.send(a, m);
     } else if (me.role === 'agent') {
       const to = m.to; delete m.to;
+      m.aid = me.aid;
       const targets = to ? this.state.getWebSockets(`app:${to}`) : this.sockets('app');
       for (const t of targets) this.send(t, m);
     }
@@ -142,8 +153,9 @@ export class Room {
 
   async webSocketClose(ws) {
     const me = ws.deserializeAttachment() || {};
-    if (me.role === 'agent') { if (!this.sockets('agent').some((s) => s !== ws)) for (const app of this.sockets('app')) this.send(app, { t: 'agent', on: false }); }
-    else if (me.role === 'app') for (const a of this.sockets('agent')) this.send(a, { t: 'app', on: false, from: me.id });
+    if (me.role === 'agent') {
+      if (!this.state.getWebSockets(`agent:${me.aid}`).some((s) => s !== ws)) for (const app of this.sockets('app')) this.send(app, { t: 'agent', on: false, aid: me.aid });
+    } else if (me.role === 'app') for (const a of this.sockets('agent')) this.send(a, { t: 'app', on: false, from: me.id });
   }
 
   async webSocketError(ws) { await this.webSocketClose(ws); }
