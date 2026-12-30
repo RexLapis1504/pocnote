@@ -1,6 +1,6 @@
 // Offline support: app files network-first, CDN files (CodeMirror, Pyodide, fonts) cache-first.
-const CACHE = 'pnb-v8';
-const SHELL = ['./', 'index.html', 'app.js', 'suggest.js', 'pyworker.js', 'manifest.webmanifest', 'icon.svg'];
+const CACHE = 'pnb-v9';
+const SHELL = ['./', 'index.html', 'app.html', 'app.js', 'suggest.js', 'pyworker.js', 'manifest.webmanifest', 'icon.svg'];
 const CDN = /^https:\/\/(cdn\.jsdelivr\.net\/pyodide|cdnjs\.cloudflare\.com|fonts\.(googleapis|gstatic)\.com)\//;
 
 self.addEventListener('install', (e) => {
@@ -14,7 +14,7 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.pathname.endsWith('/pikko.py')) return; // always the newest version for computers
+  if (url.pathname.endsWith('/pocnote.py')) return; // always the newest version for computers
   if (CDN.test(req.url)) {
     e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((res) => {
       if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }

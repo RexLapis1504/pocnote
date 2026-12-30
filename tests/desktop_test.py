@@ -1,4 +1,4 @@
-"""Drive Pikko like a computer user: mouse, physical keyboard, then a finger on a touchscreen PC.
+"""Drive pocnote like a computer user: mouse, physical keyboard, then a finger on a touchscreen PC.
 Usage: python3 tests/desktop_test.py APP_URL SHOTS_DIR"""
 import sys
 

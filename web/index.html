@@ -2,257 +2,262 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<title>Pikko</title>
-<meta name="claude:search" content="A minimal phone-first Python notebook. Projects hold notebooks of code and text cells; one cell opens at a time, suggestions are accepted by swiping a bar above the keyboard, and code runs on the phone or your own PC. Plain white or true black with one accent colour. Also known as a mobile Jupyter or Colab-style notebook.">
-<meta name="theme-color" content="#000000">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>pocnote: write Python on your phone, run it anywhere</title>
+<meta name="description" content="pocnote is a Python notebook made for phones. Each cell runs on the phone itself, on your own computer from anywhere, or on Kaggle's free GPUs.">
+<meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script>
+  // Links from a computer (#pc=CODE) and the installed app go straight to the notebook.
+  if (/^#pc=/.test(location.hash) || matchMedia('(display-mode: standalone)').matches) location.replace('app.html' + location.hash);
+</script>
 <style>
-/* VOICE: quiet and exact; labels are verbs or nouns, never slogans.
-   IDEA: a single sheet (white) or slate (true black) where code is the only object; chrome recedes until needed.
-   PICTURE: the notebook itself; one open cell, everything else static text.
-   COLOUR and TYPE: white #fff or black #000, ink, one grey, one accent (user-chosen); Geist + Geist Mono.
-   LAYOUT: 52px top bar; full-width cells with 16px gutters; actions in the thumb zone; dock above the keyboard only while editing. */
-:root{color-scheme:light dark;--accent:#4d8dff;--code:14px;
-  --bg:light-dark(#ffffff,#000000);--raise:light-dark(#f4f4f5,#0f0f10);--raise2:light-dark(#ececee,#18181a);
-  --ink:light-dark(#0a0a0a,#ededed);--soft:light-dark(#6e6e73,#8b8b90);--line:light-dark(#e6e6e8,#1d1d20);
-  --danger:light-dark(#c8261b,#ff6b5e);--ok:light-dark(#18864b,#3ccf7d);--warn:light-dark(#b07600,#f5b400)}
-:root[data-ui=light]{color-scheme:light}:root[data-ui=black]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
-[hidden]{display:none!important}
-html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Geist,system-ui,sans-serif;overflow-x:clip}
-button,input{font:inherit;color:inherit}
-button{cursor:pointer;background:none;border:0;padding:0}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+/* pocnote landing. One idea: the same cell, run on three machines. Everything else stays quiet.
+   Colour: paper, ink, one grey, one line, the app's blue. Type: Geist for words, Geist Mono for code and the wordmark. */
+:root{--paper:#fff;--ink:#0a0a0a;--soft:#62626a;--line:#e7e7ea;--tint:#f5f5f7;--accent:#2f6fec;--ok:#1f9d5b;--warn:#c98a00;
+  --phone:#000;--praise:#121214;--pline:#232327;--pink:#ededed;--psoft:#8b8b90}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.6 Geist,system-ui,sans-serif}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}
+.wrap{max-width:1120px;margin:0 auto;padding:0 24px}
+code,.mono{font-family:"Geist Mono",ui-monospace,monospace}
+
+/* top */
+.nav{display:flex;align-items:center;gap:20px;height:68px}
+.mark{font:600 20px "Geist Mono",monospace;letter-spacing:-.03em;text-decoration:none}
+.mark::after{content:"";display:inline-block;width:.5em;height:2.5px;margin-left:2px;background:var(--accent);vertical-align:-1px}
+.nav .sp{flex:1}
+.nav a.lnk{font-size:15px;color:var(--soft);text-decoration:none}.nav a.lnk:hover{color:var(--ink)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:48px;padding:0 22px;border-radius:14px;font:500 16px Geist,sans-serif;text-decoration:none;border:1px solid transparent;cursor:pointer}
+.btn.pri{background:var(--ink);color:#fff}.btn.pri:hover{background:#26262b}
+.btn.sec{border-color:var(--line);background:#fff}.btn.sec:hover{border-color:#c9c9cf}
+.btn.sm{height:38px;padding:0 16px;font-size:15px;border-radius:11px}
+
+/* hero */
+.hero{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:56px;align-items:center;padding-top:48px;padding-bottom:88px}
+h1{font-size:clamp(40px,6.2vw,72px);line-height:1.02;letter-spacing:-.035em;font-weight:700;margin:0 0 22px}
+h1 .run{display:block;color:var(--soft)}
+.lede{font-size:clamp(17px,1.6vw,20px);color:var(--soft);max-width:34em;margin:0 0 30px}
+.ctas{display:flex;gap:12px;flex-wrap:wrap}
+.fine{margin-top:18px;font-size:14px;color:var(--soft)}
+
+/* the phone */
+.stage{display:flex;justify-content:center}
+.phone{width:min(360px,100%);aspect-ratio:9/18.5;background:var(--phone);border-radius:44px;padding:14px;box-shadow:0 0 0 1px #2a2a2e,0 30px 80px -20px rgb(15 23 42/.35)}
+.screen{height:100%;border-radius:32px;background:var(--phone);color:var(--pink);overflow:hidden;display:flex;flex-direction:column;font-size:14px}
+.sbar{display:flex;align-items:center;gap:8px;height:52px;padding:8px 18px 0;border-bottom:1px solid var(--pline)}
+.sbar b{flex:1;font-weight:600;font-size:15px}
+.pchip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:999px;background:var(--praise);font-size:12px;font-weight:500;transition:background .2s}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none}
+.pbody{flex:1;padding:16px 12px;display:flex;flex-direction:column;gap:10px}
+.ptext{padding:0 6px;font-size:13.5px;color:var(--psoft)}
+.ptext strong{color:var(--pink);font-weight:600;font-size:16px;display:block;margin-bottom:2px}
+.pcell{background:var(--praise);border:1px solid var(--accent);border-radius:14px;padding:12px 12px 12px 14px;box-shadow:0 0 0 3px rgb(77 141 255/.18)}
+.pcell.idle{border-color:transparent;box-shadow:none;color:var(--psoft)}.pcell.idle .pcode{min-height:0}
+.ptag{float:right;display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:999px;border:1px solid var(--pline);font:11px Geist,sans-serif;color:var(--psoft)}
+.pcode{font:12.5px/1.6 "Geist Mono",monospace;white-space:pre;min-height:4.8em;margin:0}
+.k{color:#c3a6ff}.b{color:#7cc4ff}.n{color:#ff9cc8}.s{color:#ffcf7a}
+.caret{display:inline-block;width:2px;height:1.1em;background:#4d8dff;vertical-align:-3px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.pout{margin-top:10px;padding-top:10px;border-top:1px solid var(--pline);font:12.5px/1.6 "Geist Mono",monospace;min-height:5.2em}
+.runs{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.runs li{display:flex;align-items:center;gap:8px;font:12px Geist,sans-serif;color:var(--psoft);opacity:0;transform:translateY(4px);transition:opacity .3s,transform .3s}
+.runs li.on{opacity:1;transform:none}
+.runs li i{width:7px;height:7px;border-radius:50%;flex:none}
+.runs li b{color:var(--pink);font:500 12px "Geist Mono",monospace;min-width:5.6em}
+.res{color:var(--pink);opacity:0;transition:opacity .3s}.res.on{opacity:1}
+.pdock{display:flex;gap:8px;padding:8px 10px 14px;border-top:1px solid var(--pline)}
+.pdock span{flex:1;height:36px;border-radius:11px;background:var(--praise);display:flex;align-items:center;gap:6px;padding:0 10px;font:12.5px "Geist Mono",monospace;color:var(--psoft);overflow:hidden}
+.pdock span em{font-style:normal;background:#232327;color:var(--pink);padding:3px 8px;border-radius:7px}
+.pdock button{height:36px;padding:0 14px;border-radius:11px;border:0;background:#4d8dff;color:#fff;font:500 13px Geist,sans-serif}
+
+/* sections */
+section{padding:84px 0;border-top:1px solid var(--line)}
+h2{font-size:clamp(28px,3.4vw,40px);line-height:1.1;letter-spacing:-.025em;margin:0 0 14px;font-weight:650}
+.intro{color:var(--soft);max-width:38em;margin:0 0 40px}
+.where{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.place{border:1px solid var(--line);border-radius:18px;padding:22px;display:flex;flex-direction:column;gap:8px}
+.place h3{margin:0;font-size:18px;font-weight:600;display:flex;align-items:center;gap:8px}
+.place p{margin:0;color:var(--soft);font-size:15px}
+.place .best{margin-top:auto;padding-top:12px;font-size:14px;color:var(--ink)}
+.soon{font:500 12px Geist,sans-serif;color:var(--warn);background:#fff6e0;padding:2px 8px;border-radius:999px}
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:56px;align-items:start}
+.steps{list-style:none;counter-reset:s;margin:0;padding:0;display:grid;gap:26px}
+.steps li{counter-increment:s;display:grid;grid-template-columns:36px 1fr;gap:4px 14px}
+.steps li::before{content:counter(s);grid-row:span 2;width:32px;height:32px;border-radius:50%;background:var(--tint);display:grid;place-items:center;font-weight:600;font-size:15px}
+.steps b{font-weight:600}
+.steps p{margin:0;color:var(--soft);font-size:15px}
+.term{background:#0b0b0d;color:#e9e9ee;border-radius:16px;padding:18px 18px 20px;font:13px/1.7 "Geist Mono",monospace;overflow-x:auto}
+.term #cmd{white-space:pre-wrap;word-break:break-all}.term .c{color:#7d7d85}.term .code{color:#fff;background:#1d1d22;padding:2px 8px;border-radius:6px;letter-spacing:.08em}
+.copy{margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.copy small{color:var(--soft);font-size:14px}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px}
+.facts h3{margin:0 0 6px;font-size:17px;font-weight:600}
+.facts p{margin:0;color:var(--soft);font-size:15px}
+.end{display:flex;justify-content:space-between;align-items:center;gap:24px;flex-wrap:wrap}
+footer{padding:28px 0 48px;color:var(--soft);font-size:14px;border-top:1px solid var(--line)}
+footer .wrap{display:flex;gap:20px;flex-wrap:wrap;align-items:center}
+footer a{text-decoration:none}footer a:hover{color:var(--ink)}
+
+@media (max-width:900px){
+  .hero{grid-template-columns:1fr;gap:40px;padding-top:24px;padding-bottom:64px}
+  .phone{aspect-ratio:9/16}
+  .where{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .split,.facts{grid-template-columns:1fr;gap:32px}
+  .nav a.lnk{display:none}
+}
+@media (max-width:520px){.where{grid-template-columns:1fr}.wrap{padding:0 18px}section{padding:64px 0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
-<style>
-.top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:4px;height:calc(52px + env(safe-area-inset-top));padding:env(safe-area-inset-top) 6px 0;background:var(--bg);border-bottom:1px solid var(--line)}
-.top h1{flex:1;margin:0 6px;font-size:17px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.icon{width:44px;height:44px;display:grid;place-items:center;border-radius:10px;color:var(--ink);flex:none}
-.icon svg{width:22px;height:22px}
-.chip{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:999px;background:var(--raise);font-size:14px;font-weight:500;white-space:nowrap;flex:none}
-.dot{width:7px;height:7px;border-radius:50%;background:var(--soft);flex:none}
-.dot[data-s=ready]{background:var(--ok)}.dot[data-s=busy]{background:var(--warn)}.dot[data-s=error]{background:var(--danger)}
-</style>
-<header class="top">
-  <button class="icon" id="back" aria-label="Back" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg><span id="backLabel" class="backlabel"></span></button>
-  <h1 id="title">Projects</h1>
-  <button class="chip" id="runtime" hidden aria-label="Where code runs" title="Where code runs. Click to change."><i class="dot" id="rtDot"></i><span id="rtName">Phone</span><svg class="caret" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-  <button class="icon" id="menuBtn" aria-label="More"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>
+<header class="wrap nav">
+  <a class="mark" href="./" aria-label="pocnote home">pocnote</a>
+  <span class="sp"></span>
+  <a class="lnk" href="#where">Where code runs</a>
+  <a class="lnk" href="#computer">Your computer</a>
+  <a class="lnk" href="https://github.com/RexLapis1504/pocnote">GitHub</a>
+  <a class="btn pri sm" href="app.html" id="openTop">Open pocnote</a>
 </header>
 
-<style>
-main{max-width:760px;margin:0 auto;padding:4px 0 calc(96px + env(safe-area-inset-bottom))}
-body.editing main{padding-bottom:calc(var(--dockh,120px) + 24px)}
-.list{list-style:none;margin:0;padding:0}
-.row{display:flex;align-items:center;gap:12px;width:100%;min-height:64px;padding:10px 6px 10px 16px;text-align:left;border-bottom:1px solid var(--line)}
-.row b{display:block;font-weight:500;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.row small{color:var(--soft);font-size:13px}
-.row .grow{flex:1}
-.row .icon{color:var(--soft)}
-.empty{padding:56px 24px;text-align:center;color:var(--soft)}
-.empty b{display:block;color:var(--ink);font-size:18px;font-weight:600;margin-bottom:6px}
-</style>
-<main id="view"></main>
-
-<style>
-.cells{padding:4px 0}
-.cell{position:relative;padding:12px 16px;border-left:2px solid transparent}
-.cell+.cell{border-top:1px solid var(--line)}
-.cell.open{border-left-color:var(--accent);background:var(--raise)}
-.cell.running::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:var(--accent);animation:run .8s ease-in-out infinite alternate}
-@keyframes run{from{opacity:.2}to{opacity:1}}
-.code,.CodeMirror{font:var(--code)/1.55 "Geist Mono",ui-monospace,monospace}
-.code{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;min-height:1.55em}
-.code:empty::before,.md:empty::before{content:attr(data-ph);color:var(--soft);font-family:Geist,sans-serif}
-.md{font-size:16px;line-height:1.6;overflow-wrap:anywhere}
-.md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
-.md h1{font-size:24px;line-height:1.2;margin:2px 0 8px;font-weight:600}.md h2{font-size:19px;margin:10px 0 6px;font-weight:600}.md h3{font-size:16px;font-weight:600}
-.md code{font:.88em "Geist Mono",monospace;background:var(--raise2);padding:1px 5px;border-radius:5px}
-.md pre{background:var(--raise2);padding:10px;border-radius:8px;overflow-x:auto}.md pre code{background:none;padding:0}
-.md a{color:var(--accent)}.md blockquote{margin:0;padding-left:12px;border-left:2px solid var(--line);color:var(--soft)}
-.md ul,.md ol{padding-left:22px}
-.tools{display:flex;align-items:center;gap:8px;margin:-4px 0 8px}
-.seg{display:inline-flex;background:var(--raise2);border-radius:8px;padding:2px}
-.seg button{height:28px;padding:0 10px;border-radius:6px;font-size:13px;color:var(--soft)}
-.seg button[aria-pressed=true]{background:var(--bg);color:var(--ink);font-weight:500}
-.where{flex:1;font-size:13px;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tools .icon{width:36px;height:36px;margin-right:-8px;color:var(--soft)}
-.CodeMirror{height:auto;background:transparent;color:var(--ink)}
-.CodeMirror-lines{padding:0}.CodeMirror pre.CodeMirror-line,.CodeMirror pre.CodeMirror-line-like{padding:0}
-.CodeMirror-gutters{background:transparent;border:0}.CodeMirror-linenumber{color:var(--soft);padding:0 10px 0 0;min-width:16px}
-.CodeMirror-cursor{border-left:2px solid var(--accent)!important}
-.CodeMirror-selected,.CodeMirror-focused .CodeMirror-selected{background:color-mix(in srgb,var(--accent) 28%,transparent)!important}
-.cm-s-pnb .cm-keyword{color:light-dark(#7a3ee0,#c3a6ff)}
-.cm-s-pnb .cm-builtin{color:light-dark(#0f6fb8,#7cc4ff)}
-.cm-s-pnb .cm-def{color:light-dark(#0a7a4b,#6fe0a8)}
-.cm-s-pnb .cm-string,.cm-s-pnb .cm-string-2{color:light-dark(#9a5b00,#ffcf7a)}
-.cm-s-pnb .cm-number{color:light-dark(#b0306a,#ff9cc8)}
-.cm-s-pnb .cm-comment{color:var(--soft);font-style:italic}
-.cm-s-pnb .cm-operator,.cm-s-pnb .cm-variable,.cm-s-pnb .cm-property,.cm-s-pnb .cm-variable-2{color:var(--ink)}
-.cm-s-pnb .CodeMirror-matchingbracket{color:inherit!important;text-decoration:underline;text-decoration-color:var(--accent)}
-.out{margin-top:8px;font:13px/1.5 "Geist Mono",ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
-.out:empty{display:none}
-.out .err{color:var(--danger)}.out .dim{color:var(--soft)}
-.out .meta{display:block;margin-top:4px;font:12px Geist,sans-serif;color:var(--soft)}
-.out img{max-width:100%;border-radius:8px;display:block;margin:6px 0;background:#fff}
-</style>
-
-<style>
-.actions{position:fixed;left:0;right:0;bottom:0;z-index:4;display:flex;gap:10px;justify-content:flex-end;padding:16px 16px calc(14px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 45%);pointer-events:none}
-.actions>*{pointer-events:auto}
-body.lefty .actions{flex-direction:row-reverse}
-body.editing .actions{display:none}
-.btn{height:48px;padding:0 20px;border-radius:14px;background:var(--raise);font-weight:500;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
-.btn svg{width:18px;height:18px}
-.btn.primary{background:var(--accent);color:#fff}
-a.btn{text-decoration:none;color:inherit}
-.btn.round{width:48px;padding:0;justify-content:center}
-.dock{position:fixed;left:0;right:0;bottom:0;z-index:6;display:none;background:var(--bg);border-top:1px solid var(--line);padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
-body.editing .dock{display:block}
-.sugrow{display:flex;gap:8px}
-body.lefty .sugrow{flex-direction:row-reverse}
-.bar{flex:1;display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;border-radius:12px;background:var(--raise);touch-action:none;user-select:none;-webkit-user-select:none;transition:transform .12s}
-.bar[data-empty] .ghost{color:var(--soft);font:14px Geist,sans-serif}
-.tier{font-size:11px;font-weight:600;padding:2px 7px;border-radius:6px;background:var(--raise2);color:var(--soft);white-space:nowrap}
-.tier.ai{background:var(--accent);color:#fff}
-.bartext{flex:1;font-size:13px;color:var(--soft);white-space:pre;overflow:hidden;text-overflow:ellipsis}
-.cm-ghost{color:var(--soft);opacity:.7;white-space:pre-wrap;cursor:pointer}
-.CodeMirror-dialog{background:var(--raise);color:var(--ink);border-color:var(--line)!important}.CodeMirror-dialog input{color:inherit;font-family:"Geist Mono",monospace}
-.keys-list{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;margin:0;font-size:14px}.keys-list dt{white-space:nowrap}.keys-list dd{margin:0;color:var(--soft)}
-kbd{font:12px "Geist Mono",monospace;padding:2px 6px;border-radius:6px;background:var(--raise2);border:1px solid var(--line)}
-/* computer: no swipe strip; Run stays in reach; header lines up with the notebook column */
-body.dev-computer .dock{display:none!important}
-body.dev-computer.touching.editing .dock{display:block!important}
-body.dev-computer.touching.editing .actions{display:none}
-.backlabel{display:none;font-size:15px;font-weight:500;max-width:22vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (min-width:600px){#back{width:auto;padding:0 10px 0 4px;gap:2px;display:flex;align-items:center}#back[hidden]{display:none}.backlabel{display:block}}
-body.dev-computer.editing .actions{display:flex}
-body.dev-computer.editing main{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
-@media (min-width:820px){.top{padding-left:calc(50% - 386px);padding-right:calc(50% - 386px)}}
-.count{font-size:12px;color:var(--soft)}
-.runkey{height:40px;padding:0 14px 0 12px;border-radius:12px;background:var(--accent);color:#fff;display:flex;align-items:center;gap:6px;font-weight:500;flex:none}
-.runkey svg{width:14px;height:14px}
-.hints{display:flex;justify-content:space-between;gap:4px;font-size:11px;color:var(--soft);padding:4px 4px 0}
-body.nohints .hints{display:none}
-.keys{display:flex;gap:6px;overflow-x:auto;margin-top:6px;scrollbar-width:none}
-.keys::-webkit-scrollbar{display:none}
-.keys:empty{display:none}
-body:not(.kb) .keys{display:none}
-.keys button{flex:none;min-width:42px;height:40px;padding:0 10px;border-radius:10px;background:var(--raise);font:500 16px "Geist Mono",monospace}
-</style>
-<nav class="actions" id="actions"></nav>
-<div class="dock" id="dock">
-  <div class="sugrow">
-    <div class="bar" id="bar" role="button" tabindex="-1" aria-label="Suggestion. Swipe right to accept, up for one word, left for the next, down to ask AI, hold for all." data-empty>
-      <span class="tier" id="tier" hidden>Instant</span><span class="bartext" id="barText">Swipe ↓ to ask AI</span><span class="chips" id="chips" hidden></span><span class="count" id="count"></span>
+<main>
+<div class="wrap hero">
+  <div>
+    <h1>Python on your phone. <span class="run">Run it on any machine you have.</span></h1>
+    <p class="lede">pocnote is a notebook made for typing on a phone. Each cell runs where it makes sense: on the phone itself, on your own computer from anywhere, or on Kaggle's free GPUs.</p>
+    <div class="ctas">
+      <a class="btn pri" href="app.html" id="openMain">Open pocnote</a>
+      <a class="btn sec" href="#computer">Connect your computer</a>
     </div>
-    <button class="runkey" id="runKey" aria-label="Run cell" title="Run cell"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M3 1.5v13l11-6.5z"/></svg><span>Run</span></button>
+    <p class="fine">Free, no account. Your notebooks stay in your browser.</p>
   </div>
-  <div class="keys" id="keys"></div>
+
+  <div class="stage" aria-label="A pocnote cell running on a phone, on a computer and on a Kaggle GPU">
+    <div class="phone" aria-hidden="true">
+      <div class="screen">
+        <div class="sbar"><b>Marks</b><span class="pchip" id="chip"><i class="dot" id="chipDot"></i><span id="chipName">Phone</span></span></div>
+        <div class="pbody">
+          <div class="ptext"><strong>Class marks</strong>Average of the five tests.</div>
+          <div class="pcell">
+            <pre class="pcode" id="code"></pre>
+            <div class="pout">
+              <div class="res" id="res">74.0</div>
+              <ul class="runs" id="runs">
+                <li><i style="background:#3ccf7d"></i><b>Phone</b>ran in the browser</li>
+                <li><i style="background:#7cc4ff"></i><b>Computer</b>ran at home, from here</li>
+                <li><i style="background:#ffcf7a"></i><b>Kaggle</b>ran as a GPU job</li>
+              </ul>
+            </div>
+          </div>
+          <div class="ptext" style="margin-top:6px"><strong>Train the model</strong>Heavy work goes to a GPU.</div>
+          <div class="pcell idle"><span class="ptag"><i class="dot" style="background:#ffcf7a"></i>Kaggle</span><pre class="pcode"><span class="k">import</span> torch
+model = Net().to(<span class="s">"cuda"</span>)
+<span class="k">for</span> epoch <span class="k">in</span> <span class="b">range</span>(<span class="n">20</span>):
+    train(model, data)</pre></div>
+        </div>
+        <div class="pdock"><span><em>marks</em><em>max</em><em>mean</em></span><button>Run</button></div>
+      </div>
+    </div>
+  </div>
 </div>
 
-<style>
-.pop{position:fixed;z-index:9;min-width:210px;max-width:calc(100vw - 24px);max-height:70dvh;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:6px;box-shadow:0 12px 40px rgb(0 0 0/.3)}
-.pop[hidden],.sheet[hidden],.toast[hidden]{display:none}
-.pop button{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:0 12px;border-radius:10px;text-align:left;font-size:15px}
-.pop button:active{background:var(--raise)}
-.pop .danger{color:var(--danger)}
-.pop hr{border:0;border-top:1px solid var(--line);margin:4px 6px}
-.pop .on::after{content:"✓";margin-left:auto;color:var(--accent)}
-.pop .alt{font-family:"Geist Mono",monospace;white-space:pre-wrap;padding:8px 12px}
-.pop .label{font-size:12px;color:var(--soft);padding:6px 12px 2px}
-.sheet{position:fixed;inset:0;z-index:10;background:rgb(0 0 0/.55);display:flex;align-items:flex-end;justify-content:center}
-.panel{background:var(--bg);width:100%;max-width:640px;max-height:90dvh;overflow:auto;border-radius:20px 20px 0 0;padding:8px 16px calc(20px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
-.grab{width:36px;height:4px;border-radius:2px;background:var(--line);margin:4px auto 12px}
-.panel h2{font-size:20px;font-weight:600;margin:0 0 4px}
-.panel h3{font-size:13px;font-weight:500;color:var(--soft);margin:22px 0 6px}
-.panel p{margin:0 0 8px;color:var(--soft);font-size:14px}
-.field{display:block;margin:10px 0}
-.field span{display:block;font-size:13px;color:var(--soft);margin-bottom:4px}
-.field input{width:100%;height:46px;padding:0 12px;font-size:16px;border-radius:10px;border:1px solid var(--line);background:var(--raise)}
-.opt{display:flex;align-items:center;gap:12px;width:100%;padding:12px;border-radius:12px;border:1px solid var(--line);margin:8px 0;text-align:left}
-.opt[aria-checked=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
-.opt[aria-disabled=true]{opacity:.45;cursor:default}
-.opt b{display:block;font-weight:500}.opt small{display:block;color:var(--soft);font-size:13px}
-.opt .grow{flex:1}
-.opt .state{font-size:12px;color:var(--soft);white-space:nowrap;display:flex;align-items:center;gap:6px}
-.ins{position:relative;height:10px;display:flex;justify-content:center;align-items:center;gap:8px;opacity:0;transition:opacity .12s}
-.ins button{display:none;align-items:center;gap:4px;height:30px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--bg);font-size:13px;font-weight:500;color:var(--soft)}.ins button svg{width:14px;height:14px}
-.ins.show,.ins.end{height:auto;padding:8px 0;opacity:1}.ins.show button,.ins.end button{display:inline-flex}
-.ins.end{padding:14px 0 4px}
-body.dev-computer .ins:hover{height:auto;padding:6px 0;opacity:1}body.dev-computer .ins:hover button{display:inline-flex}
-.ins button:hover{color:var(--ink);border-color:var(--accent)}
-.aibtn{display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 10px;border-radius:999px;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent);font-size:13px;font-weight:600;flex:none}.aibtn svg{width:13px;height:13px}
-#panel textarea{width:100%;box-sizing:border-box;margin-top:6px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--raise);color:var(--ink);font:15px Geist,sans-serif;resize:vertical}
-.aiacts{flex-wrap:wrap}.aicode{max-height:40dvh;overflow:auto;padding:12px;border-radius:12px;background:var(--raise);margin-top:12px}.aimd{margin-top:12px}
-#aiOut .err{color:#ff6b6b}#aiOut .dim,.aistate{color:var(--soft);font-size:13px}.aistate[data-ok="0"]{color:#ff6b6b}
-.chips{flex:1;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}.chips button{flex:none;height:30px;padding:0 12px;border-radius:8px;background:var(--raise2);font:14px "Geist Mono",monospace}
-.chip .caret{width:12px;height:12px;margin-left:2px;opacity:.7}
-.adv{margin-top:18px}.adv summary{color:var(--soft)}
-.pcbox .err{color:#ff6b6b;font-size:13px;margin-top:10px}.pcbox .how{font-size:14px;margin-top:10px}.pcbox .how a{color:var(--accent)}.pcbox .dim{color:var(--soft);font-size:13px;margin-top:10px}
-.phonebox{display:flex;gap:14px;align-items:center;margin-top:12px;padding:12px;border-radius:12px;background:var(--raise)}.phonebox p{margin:0;font-size:13px}#qr{flex:none;background:#fff;padding:8px;border-radius:8px;line-height:0}
-.howto{margin-top:10px;font-size:14px}.howto summary{cursor:pointer;color:var(--accent);font-weight:500}.howto ol{margin:8px 0 0;padding-left:20px;color:var(--soft)}.howto li{margin:4px 0}
-.pcbox{padding:2px 12px 12px;margin-top:-4px;border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px}
-.set{display:flex;align-items:center;gap:12px;min-height:50px;border-bottom:1px solid var(--line)}
-.set>span:first-child{flex:1}
-.switch{width:46px;height:28px;border-radius:14px;background:var(--raise2);position:relative;flex:none}
-.switch::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgb(0 0 0/.3);transition:left .15s}
-.switch[aria-checked=true]{background:var(--accent)}.switch[aria-checked=true]::after{left:21px}
-.swatches{display:flex;gap:10px}
-.swatches button{width:28px;height:28px;border-radius:50%;box-shadow:0 0 0 2px var(--bg),0 0 0 2px transparent}
-.swatches button[aria-checked=true]{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--ink)}
-input[type=range]{flex:1;accent-color:var(--accent)}
-.keypick{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 8px}
-.keypick button{min-width:40px;height:36px;padding:0 8px;border-radius:8px;border:1px solid var(--line);font:500 15px "Geist Mono",monospace;color:var(--soft)}
-.keypick button[aria-checked=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-.prow{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-.steps{list-style:none;counter-reset:st;margin:12px 0 4px;padding:0;display:grid;gap:16px}
-.steps>li{counter-increment:st;position:relative;padding-left:34px;font-size:14px}
-.steps>li::before{content:counter(st);position:absolute;left:0;top:-1px;width:22px;height:22px;border-radius:50%;background:var(--raise2);display:grid;place-items:center;font-size:12px;font-weight:600}
-.steps>li>b{display:block;font-weight:500;margin-bottom:6px}.steps small,.pcbox small.dim{display:block;color:var(--soft);font-size:13px;margin-top:6px}.steps small a{color:var(--accent)}
-.steps code,.pcbox p code{font:12.5px "Geist Mono",monospace;background:var(--raise);padding:1px 5px;border-radius:5px}
-.cmd{display:flex;gap:8px;align-items:center;padding:8px 8px 8px 12px;border-radius:10px;background:var(--raise);border:1px solid var(--line)}
-.cmd code{flex:1;font:12.5px/1.45 "Geist Mono",monospace!important;background:none!important;padding:0!important;word-break:break-all;user-select:all;-webkit-user-select:all}
-.pair{display:flex;gap:8px}.pair input{flex:1;height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--raise);font:500 17px "Geist Mono",monospace;letter-spacing:.06em}
-.pair input[type=password]{font:15px Geist,sans-serif;letter-spacing:0}
-.btn.sm{height:32px;padding:0 12px;font-size:13px}
-.conn{display:flex;flex-direction:column;gap:2px;padding:12px 0 4px}.conn b{font-weight:500}.conn b::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok);margin-right:8px;vertical-align:1px}.conn span{color:var(--soft);font-size:13px}
-.note{font-size:13px;margin-top:10px!important}.note[data-s=error]{color:var(--danger)!important}.note[data-s=ready]{color:var(--ok)!important}
-.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--soft);white-space:nowrap}
-.stepper{display:inline-flex;align-items:center;gap:4px}.stepper button{width:40px;height:34px;border-radius:8px;background:var(--raise);font-weight:500}.stepper b{min-width:28px;text-align:center;font-weight:500}
-.setrow{border-bottom:1px solid var(--line)}.setrow>summary{display:flex;align-items:center;gap:12px;min-height:50px;cursor:pointer;list-style:none}.setrow>summary::-webkit-details-marker{display:none}
-.setrow>summary span{flex:1}.setrow>summary em{font-style:normal;color:var(--soft);font-size:14px}.setrow>summary::after{content:"";width:8px;height:8px;border-right:1.5px solid var(--soft);border-bottom:1.5px solid var(--soft);transform:rotate(45deg);margin:0 4px 4px;transition:transform .15s}
-.setrow[open]>summary::after{transform:rotate(-135deg);margin-bottom:-4px}.setrow[open]{padding-bottom:12px}.setrow .set:last-of-type{border-bottom:0}
-/* computer: sheets are a side panel, short questions a small dialog */
-body.dev-computer .sheet{justify-content:flex-end;align-items:stretch;background:rgb(0 0 0/.28)}
-body.dev-computer .panel{max-width:440px;max-height:none;height:100dvh;border-radius:0;border-top:0;border-left:1px solid var(--line);padding:22px 24px 28px}
-body.dev-computer .grab{display:none}
-body.dev-computer .sheet.small{justify-content:center;align-items:center}
-body.dev-computer .sheet.small .panel{height:auto;max-width:420px;border-radius:16px;border:1px solid var(--line)}
-@media (prefers-reduced-motion:no-preference){.panel{animation:rise .2s ease-out}body.dev-computer .panel{animation:slide .2s ease-out}body.dev-computer .sheet.small .panel{animation:none}}
-@keyframes rise{from{transform:translateY(24px);opacity:.6}}@keyframes slide{from{transform:translateX(24px);opacity:.6}}
-.toast{position:fixed;left:16px;right:16px;bottom:calc(var(--dockh,0px) + 84px);z-index:11;max-width:560px;margin:0 auto;background:var(--ink);color:var(--bg);padding:12px 14px;border-radius:12px;font-size:14px}
-</style>
-<div class="pop" id="pop" hidden></div>
-<div class="sheet" id="sheet" hidden><div class="panel" id="panel" role="dialog" aria-modal="true"></div></div>
-<div class="toast" id="toast" role="status" hidden></div>
-<input type="file" id="fileIn" accept=".ipynb,application/json" hidden>
+<section id="where">
+  <div class="wrap">
+    <h2>Pick where each cell runs</h2>
+    <p class="intro">One notebook, four places to run it. Choose for the whole notebook from the chip at the top, or for a single heavy cell from its menu.</p>
+    <div class="where">
+      <div class="place"><h3><i class="dot"></i>This phone</h3><p>Python runs inside the browser, even offline. Nothing to set up.</p><p class="best">Best for learning and small data.</p></div>
+      <div class="place"><h3><i class="dot" style="background:#2f6fec"></i>Your computer</h3><p>Your own Python, files, packages and GPU, reached from anywhere with a pairing code.</p><p class="best">Best for real projects.</p></div>
+      <div class="place"><h3><i class="dot" style="background:#c98a00"></i>Kaggle</h3><p>Free GPU time with your own Kaggle token. Each run is a batch job.</p><p class="best">Best for long training runs.</p></div>
+      <div class="place"><h3><i class="dot" style="background:#b8b8bf"></i>Google Colab</h3><span class="soon" style="align-self:flex-start">Coming soon</span><p>Google's machines through the official Colab API, with your Google sign-in.</p><p class="best">Waiting on Google's approval.</p></div>
+    </div>
+  </div>
+</section>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/runmode/runmode.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/comment/comment.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/closebrackets.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
-<script type="module" src="app.js"></script>
+<section id="computer">
+  <div class="wrap split">
+    <div>
+      <h2>Your computer, from anywhere</h2>
+      <p class="intro">Leave your computer on at home and run cells on it from college, the train, or anywhere else. Nothing to install, no router settings.</p>
+      <ol class="steps">
+        <li><b>Run one command on the computer</b><p>It needs only Python 3.8 or newer. The command fetches one small file and runs it; it opens an outgoing link, so nothing on your computer listens for connections.</p></li>
+        <li><b>Type the code it shows into pocnote</b><p>Pair once. The code is kept on both sides, so next time it reconnects by itself. Each code works with one computer only.</p></li>
+      </ol>
+    </div>
+    <div>
+      <div class="term" aria-label="What the computer shows"><span class="c">&gt; </span><span id="cmd">python -c "import urllib.request as u;exec(u.urlopen(u.Request('https://pocnote.pages.dev/pocnote.py',None,{'User-Agent':'pocnote'})).read())"</span><br><br>
+        <span class="c">  pocnote is running on this computer.</span><br><br>
+        <span class="c">  Pairing code:</span>  <span class="code">K7QMR-X2PDN</span><br><br>
+        <span class="c">  Your code runs in ~/pocnote</span><br>
+        <span class="c">  Connected to the pocnote relay.</span></div>
+      <div class="copy"><button class="btn sec sm" id="copyCmd" type="button">Copy the command</button><small>Windows: if <code>python</code> is not found, use <code>py</code>.</small></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Made for a phone keyboard</h2>
+    <p class="intro">Coding on a phone fails on small things. pocnote fixes those first.</p>
+    <div class="facts">
+      <div><h3>One open cell</h3><p>Only the cell you edit is open; the rest read as clean text, so code fills the screen.</p></div>
+      <div><h3>Names above the keyboard</h3><p>Suggestions come from your running Python and sit above the keyboard. Tap to use one; Enter is always a new line.</p></div>
+      <div><h3>Keys you need</h3><p>Brackets, colons, quotes and Tab in a row above the keyboard, which you can rearrange.</p></div>
+      <div><h3>AI when you ask</h3><p>Write a cell from a sentence, explain it, or fix the last error. Use any AI service, or a model on your own computer.</p></div>
+      <div><h3>Works with Colab and Jupyter files</h3><p>Import and export .ipynb notebooks. Colab and Jupyter shortcuts work on a computer.</p></div>
+      <div><h3>Private by default</h3><p>Notebooks live in your browser. Kaggle tokens stay on your device and are never stored by pocnote.</p></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap end">
+    <h2 style="margin:0">Start with the phone in your hand.</h2>
+    <a class="btn pri" href="app.html">Open pocnote</a>
+  </div>
+</section>
+</main>
+
+<footer><div class="wrap"><span class="mark" style="font-size:16px">pocnote</span><a href="https://github.com/RexLapis1504/pocnote">Source on GitHub</a><a href="pocnote.py">pocnote.py</a><span>Runs Python in the browser with Pyodide.</span></div></footer>
+
+<script>
+// Returning users see "Open your notebooks".
+try { const d = JSON.parse(localStorage.getItem('pnb.v2') || 'null'); if (d && d.projects && d.projects.length) { document.getElementById('openMain').textContent = 'Open your notebooks'; } } catch (e) { /* storage off */ }
+document.getElementById('copyCmd').addEventListener('click', async (e) => {
+  try { await navigator.clipboard.writeText(document.getElementById('cmd').textContent); e.currentTarget.textContent = 'Copied'; }
+  catch (err) { e.currentTarget.textContent = 'Select the command to copy it'; }
+});
+// The one moving thing: a cell is typed, then run on the phone, the computer and a Kaggle GPU.
+(function () {
+  const code = document.getElementById('code'), res = document.getElementById('res'), runs = [...document.querySelectorAll('#runs li')];
+  const chipName = document.getElementById('chipName'), chipDot = document.getElementById('chipDot');
+  const html = '<span class="b">marks</span> = [<span class="n">72</span>, <span class="n">85</span>, <span class="n">64</span>, <span class="n">91</span>, <span class="n">58</span>]\n<span class="b">print</span>(<span class="b">sum</span>(marks) / <span class="b">len</span>(marks))';
+  const plain = 'marks = [72, 85, 64, 91, 58]\nprint(sum(marks) / len(marks))';
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const show = () => { code.innerHTML = html; res.classList.add('on'); runs.forEach((r) => r.classList.add('on')); };
+  if (still) { show(); return; }
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const place = [['Phone', '#3ccf7d'], ['Computer', '#7cc4ff'], ['Kaggle', '#ffcf7a']];
+  async function loop() {
+    for (;;) {
+      res.classList.remove('on'); runs.forEach((r) => r.classList.remove('on')); chipName.textContent = 'Phone'; chipDot.style.background = '#3ccf7d';
+      for (let i = 0; i <= plain.length; i++) { code.innerHTML = plain.slice(0, i).replace(/&/g, '&amp;').replace(/</g, '&lt;') + '<span class="caret"></span>'; await wait(plain[i - 1] === '\n' ? 260 : 34); }
+      code.innerHTML = html; await wait(500);
+      for (let k = 0; k < 3; k++) {
+        chipName.textContent = place[k][0]; chipDot.style.background = place[k][1];
+        await wait(k === 2 ? 1300 : 650);
+        res.classList.add('on'); runs[k].classList.add('on'); await wait(900);
+      }
+      await wait(3800);
+    }
+  }
+  loop();
+})();
+</script>
 </body>
 </html>

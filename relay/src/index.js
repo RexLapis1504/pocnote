@@ -1,6 +1,6 @@
-// Pikko relay: one small Cloudflare Worker that every Pikko user shares.
+// pocnote relay: one small Cloudflare Worker that every pocnote user shares.
 //
-// 1. /link   WebSocket rooms. A user's computer (pikko.py) and their Pikko app meet in a
+// 1. /link   WebSocket rooms. A user's computer (pocnote.py) and their pocnote app meet in a
 //            room named by a pairing code. Each code is its own Durable Object, so users
 //            never see each other's traffic. Nothing is stored except the room's key.
 // 2. /kaggle Passes a few Kaggle API calls through with the user's own Kaggle token.
@@ -54,7 +54,7 @@ export default {
     const origin = request.headers.get('Origin') || '';
 
     if (url.pathname === '/link') {
-      if (request.headers.get('Upgrade') !== 'websocket') return new Response('Pikko relay. Expected a WebSocket.', { status: 426 });
+      if (request.headers.get('Upgrade') !== 'websocket') return new Response('pocnote relay. Expected a WebSocket.', { status: 426 });
       const role = url.searchParams.get('role');
       const code = (url.searchParams.get('code') || '').toUpperCase();
       if (!CODE_RE.test(code) || (role !== 'agent' && role !== 'app')) return new Response('Bad pairing code.', { status: 400 });
@@ -63,7 +63,7 @@ export default {
       return env.ROOMS.get(id).fetch(request);
     }
 
-    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'pikko-relay' }, 200);
+    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'pocnote-relay' }, 200);
 
     if (!allowedOrigin(origin, env)) return json({ error: 'Not allowed from this site.' }, 403);
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(origin) });
@@ -130,7 +130,7 @@ export class Room {
     if (me.role === 'app') {
       m.from = me.id;
       const agents = this.sockets('agent');
-      if (!agents.length) { this.send(ws, { t: 'error', id: m.id, text: 'Your computer is offline. Start Pikko on it again.' }); return; }
+      if (!agents.length) { this.send(ws, { t: 'error', id: m.id, text: 'Your computer is offline. Start pocnote on it again.' }); return; }
       for (const a of agents) this.send(a, m);
     } else if (me.role === 'agent') {
       const to = m.to; delete m.to;

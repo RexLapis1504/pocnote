@@ -64,7 +64,7 @@ with sync_playwright() as p:
     page.locator("[data-open]").first.click()
     page.wait_for_selector(".cell")
     check("notebook opened with five cells", page.locator(".cell").count() == 5)
-    check("text cell rendered as formatted text", page.locator(".cell .md h1").first.inner_text() == "Welcome to Pikko" and page.locator(".cell .md li").count() == 4)
+    check("text cell rendered as formatted text", page.locator(".cell .md h1").first.inner_text() == "Welcome to pocnote" and page.locator(".cell .md li").count() == 4)
     check("no cell open and no editor at first", page.locator(".cell.open").count() == 0 and page.locator(".CodeMirror").count() == 0)
     check("bottom action says Run all", "Run all" in page.inner_text("#actions"))
 
@@ -175,7 +175,7 @@ with sync_playwright() as p:
     nb = json.loads(open(dl.value.path()).read())
     check("export is a valid notebook", nb["nbformat"] == 4 and [c["cell_type"] for c in nb["cells"]][:2] == ["markdown", "code"])
     page.click("#back")
-    page.wait_for_selector("#view .row")
+    page.wait_for_selector("#view .card, #view .row")
     open("/tmp/imp.ipynb", "w").write(json.dumps({"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": [
         {"cell_type": "markdown", "metadata": {}, "source": ["# From Colab"]},
         {"cell_type": "code", "metadata": {}, "source": ["x = 1\n", "x + 1"], "outputs": [], "execution_count": None}]}))
@@ -186,15 +186,15 @@ with sync_playwright() as p:
     check("import opens the notebook", page.locator(".cell").count() == 2 and page.locator(".cell .md h1").inner_text() == "From Colab")
 
     # New project through the in-app dialog
-    page.click("#back"); page.wait_for_selector("#view .row")
-    page.click("#back"); page.wait_for_function("document.getElementById('title').textContent === 'Projects'")
+    page.click("#back"); page.wait_for_selector("#view .card, #view .row")
+    page.click("#back"); page.wait_for_function("document.getElementById('title').textContent === 'pocnote'")
     page.locator("#actions button", has_text="New project").click()
     page.fill("#dlgIn", "Physics")
     page.click("#dlgOk")
     page.wait_for_function("document.getElementById('title').textContent === 'Physics'")
     check("new project created", page.locator("#title").inner_text() == "Physics")
     page.click("#back")
-    page.wait_for_function("document.getElementById('title').textContent === 'Projects'")
+    page.wait_for_function("document.getElementById('title').textContent === 'pocnote'")
     page.screenshot(path=f"{SHOTS}/7_home_black.png")
     check("both projects listed", page.locator(".row").count() == 2)
 

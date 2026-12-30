@@ -1,4 +1,4 @@
-"""End-to-end flows: the #pc= link from Pikko on a computer, running there, adding cells,
+"""End-to-end flows: the #pc= link from pocnote on a computer, running there, adding cells,
 AI through the PC and straight from an AI service, and the phone's press-and-hold menu.
 Usage: python3 tests/flow_test.py APP_URL AI_SERVICE_URL SHOTS_DIR  (relay on :8787)"""
 import sys
@@ -9,14 +9,14 @@ from playwright.sync_api import sync_playwright
 APP, AIURL, SHOTS = sys.argv[1:4]
 import os, subprocess, tempfile
 _home = tempfile.mkdtemp()
-agent = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web", "pikko.py")],
-                         env=dict(os.environ, HOME=_home, PIKKO_RELAY="ws://127.0.0.1:8787", PIKKO_LLM=AIURL, PIKKO_LLM_KEY="test-key"),
+agent = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web", "pocnote.py")],
+                         env=dict(os.environ, HOME=_home, POCNOTE_RELAY="ws://127.0.0.1:8787", POCNOTE_LLM=AIURL, POCNOTE_LLM_KEY="test-key"),
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 CODE = None
 for _ in range(40):
     _l = agent.stdout.readline()
     if "Pairing code:" in _l: CODE = _l.split(":", 1)[1].strip().replace("-", "")
-    if "Connected to the Pikko relay" in _l: break
+    if "Connected to the pocnote relay" in _l: break
 EDITOR = "document.querySelector('.CodeMirror').CodeMirror"
 passed = 0
 

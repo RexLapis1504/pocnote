@@ -1,10 +1,10 @@
-"""The app end to end through the local relay: your computer (pikko.py), Kaggle and Colab stand-ins,
+"""The app end to end through the local relay: your computer (pocnote.py), Kaggle and Colab stand-ins,
 typing, Customise. Needs: app on :8090, relay on :8787, fake Kaggle :8101, fake Colab :8100.
 Usage: python3 tests/connect_ui_test.py [SHOTS_DIR]"""
 import os, subprocess, sys, tempfile, time
 from playwright.sync_api import sync_playwright
 
-APP = "http://127.0.0.1:8090/"
+APP = "http://127.0.0.1:8090/app.html"
 SHOTS = sys.argv[1] if len(sys.argv) > 1 else "/tmp/shots"
 HERE = os.path.dirname(os.path.abspath(__file__))
 fails = []
@@ -18,14 +18,14 @@ def check(name, ok, detail=""):
 
 def start_agent():
     home = tempfile.mkdtemp()
-    env = dict(os.environ, HOME=home, PIKKO_RELAY="ws://127.0.0.1:8787", PIKKO_DIR=os.path.join(home, "Pikko"))
-    p = subprocess.Popen([sys.executable, os.path.join(HERE, "..", "web", "pikko.py")], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    env = dict(os.environ, HOME=home, POCNOTE_RELAY="ws://127.0.0.1:8787", POCNOTE_DIR=os.path.join(home, "pocnote"))
+    p = subprocess.Popen([sys.executable, os.path.join(HERE, "..", "web", "pocnote.py")], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     code = None
     for _ in range(40):
         line = p.stdout.readline()
         if "Pairing code:" in line:
             code = line.split(":", 1)[1].strip()
-        if "Connected to the Pikko relay" in line:
+        if "Connected to the pocnote relay" in line:
             break
     return p, code
 
@@ -88,7 +88,7 @@ try:
             pg.keyboard.press("Escape"); pg.keyboard.press("Escape")
             # --- your computer
             set_runtime(pg, "pc")
-            check(f"{dev}: computer steps show the command", "pikko.py" in pg.inner_text("#cCmd"))
+            check(f"{dev}: computer steps show the command", "pocnote.py" in pg.inner_text("#cCmd"))
             pg.screenshot(path=f"{SHOTS}/{dev}-connect-pc.png")
             pg.fill("#cCode", code.lower()); pg.click("#cPair")
             pg.wait_for_selector("#computeSheet .conn", timeout=15000)
@@ -96,7 +96,7 @@ try:
             pg.screenshot(path=f"{SHOTS}/{dev}-connected-pc.png")
             pg.keyboard.press("Escape"); pg.wait_for_selector("#sheet", state="hidden")
             cm = "document.querySelector('.CodeMirror').CodeMirror"
-            tap_cell(pg, 1); pg.evaluate(f"{cm}.setValue('import platform, os\\nprint(os.getcwd().endswith(\"Pikko\"))\\n6 * 7')")
+            tap_cell(pg, 1); pg.evaluate(f"{cm}.setValue('import platform, os\\nprint(os.getcwd().endswith(\"pocnote\"))\\n6 * 7')")
             pg.keyboard.press("Control+Enter") if dev == "computer" else pg.click("#runKey")
             pg.wait_for_function("document.querySelectorAll('.cell')[1].querySelector('.out') && /on your computer/.test(document.querySelectorAll('.cell')[1].querySelector('.out').innerText)", timeout=30000)
             t = outtext(pg, 1)

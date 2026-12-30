@@ -1,11 +1,11 @@
-"""End-to-end: pikko.py agent <-> relay (wrangler dev) <-> an app client. Run with the relay on :8787."""
+"""End-to-end: pocnote.py agent <-> relay (wrangler dev) <-> an app client. Run with the relay on :8787."""
 import asyncio, json, os, subprocess, sys, tempfile, time
 import websockets
 
 RELAY = os.environ.get("RELAY", "ws://127.0.0.1:8787")
 ORIGIN = "http://127.0.0.1:8090"
 HERE = os.path.dirname(os.path.abspath(__file__))
-AGENT = os.path.join(HERE, "..", "web", "pikko.py")
+AGENT = os.path.join(HERE, "..", "web", "pocnote.py")
 fails = []
 
 def check(name, ok, detail=""):
@@ -13,13 +13,13 @@ def check(name, ok, detail=""):
     if not ok: fails.append(name)
 
 def start_agent(home, *args):
-    env = dict(os.environ, HOME=home, USERPROFILE=home, PIKKO_RELAY=RELAY, PIKKO_DIR=os.path.join(home, "Pikko"))
+    env = dict(os.environ, HOME=home, USERPROFILE=home, POCNOTE_RELAY=RELAY, POCNOTE_DIR=os.path.join(home, "pocnote"))
     p = subprocess.Popen([sys.executable, AGENT, *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     code = None; t0 = time.time(); lines = []
     while time.time() - t0 < 20:
         line = p.stdout.readline(); lines.append(line)
         if "Pairing code:" in line: code = line.split(":", 1)[1].strip().replace("-", "")
-        if "Connected to the Pikko relay" in line: break
+        if "Connected to the pocnote relay" in line: break
     return p, code, lines
 
 async def app(code, origin=ORIGIN):
@@ -57,7 +57,7 @@ async def main():
         out = await run(ws, "r4", "import matplotlib.pyplot as plt\nplt.plot([1,2,3])\nplt.show()")
         check("charts come back as pictures", any(m.get("kind") == "image" and len(m.get("png", "")) > 1000 for m in out), [m.get("kind") for m in out])
         out = await run(ws, "r5", "import os\nprint(os.getcwd())")
-        check("code runs in ~/Pikko", any(m.get("text", "").strip().endswith("Pikko") for m in out), out)
+        check("code runs in ~/pocnote", any(m.get("text", "").strip().endswith("pocnote") for m in out), out)
         await ws.send(json.dumps({"t": "run", "id": "r6", "code": "import time\nfor i in range(100): time.sleep(0.1)"}))
         await asyncio.sleep(1.0); await ws.send(json.dumps({"t": "interrupt"}))
         out = [m for m in await until(ws, lambda m: m.get("t") == "done" and m.get("id") == "r6", 10) if m.get("id") == "r6"]

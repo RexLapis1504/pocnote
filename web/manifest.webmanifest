@@ -1,12 +1,17 @@
 {
-  "name": "Pikko",
-  "short_name": "Pikko",
-  "description": "Write Python on your phone and run cells on the phone or your PC.",
-  "start_url": "./",
+  "name": "pocnote",
+  "short_name": "pocnote",
+  "description": "A Python notebook made for phones. Run cells on the phone, your own computer, or Kaggle GPUs.",
+  "start_url": "app.html",
   "display": "standalone",
   "background_color": "#000000",
   "theme_color": "#000000",
   "icons": [
-    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
   ]
 }

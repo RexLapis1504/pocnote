@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Pikko for your computer.
+"""pocnote for your computer.
 
-Run it with any Python 3.8+:    python pikko.py
-It prints a pairing code. Type that code into Pikko (Where code runs > Your computer),
-and Pikko runs your cells here, with your files and your packages.
+Run it with any Python 3.8+:    python pocnote.py
+It prints a pairing code. Type that code into pocnote (Where code runs > Your computer),
+and pocnote runs your cells here, with your files and your packages.
 
 Only standard Python is needed. Your code runs in a separate Python process in the
-folder ~/Pikko. The link goes out from this computer to the Pikko relay, so it works
+folder ~/pocnote. The link goes out from this computer to the pocnote relay, so it works
 on any network; nothing on this computer listens for connections.
 Press Ctrl+C to stop. Run with --new for a new pairing code.
 """
@@ -14,13 +14,13 @@ import base64, json, os, platform, queue, random, secrets, signal, socket, ssl, 
 import urllib.parse, urllib.request
 
 VERSION = "1.0"
-RELAY = os.environ.get("PIKKO_RELAY", "wss://pikko-relay.ebhanan-sai.workers.dev")
-APP = os.environ.get("PIKKO_APP", "https://pocnote.pages.dev")
+RELAY = os.environ.get("POCNOTE_RELAY", "wss://pocnote-relay.ebhanan-sai.workers.dev")
+APP = os.environ.get("POCNOTE_APP", "https://pocnote.pages.dev")
 ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 HOME = os.path.expanduser("~")
-CONF_DIR = os.path.join(HOME, ".pikko")
+CONF_DIR = os.path.join(HOME, ".pocnote")
 CONF = os.path.join(CONF_DIR, "agent.json")
-WORKDIR = os.environ.get("PIKKO_DIR", os.path.join(HOME, "Pikko"))
+WORKDIR = os.environ.get("POCNOTE_DIR", os.path.join(HOME, "pocnote"))
 
 
 def say(*a):
@@ -62,7 +62,7 @@ class WS:
         key = base64.b64encode(os.urandom(16)).decode()
         hosthdr = host if (port in (80, 443)) else "%s:%d" % (host, port)
         req = ("GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-               "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nUser-Agent: pikko-agent/%s\r\n\r\n") % (path, hosthdr, key, VERSION)
+               "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nUser-Agent: pocnote-agent/%s\r\n\r\n") % (path, hosthdr, key, VERSION)
         self.sock.sendall(req.encode())
         head = b""
         while b"\r\n\r\n" not in head:
@@ -334,16 +334,16 @@ class Kernel:
             self.emit({"t": "done", "id": rid, "ok": False})
 
 
-# ---------- optional: your own AI model (PIKKO_LLM, PIKKO_LLM_MODEL, PIKKO_LLM_KEY) ----------
+# ---------- optional: your own AI model (POCNOTE_LLM, POCNOTE_LLM_MODEL, POCNOTE_LLM_KEY) ----------
 def ask_llm(body):
-    base = os.environ.get("PIKKO_LLM", "").rstrip("/")
+    base = os.environ.get("POCNOTE_LLM", "").rstrip("/")
     if not base:
-        return {"error": "No AI model is set on this computer. Start it with PIKKO_LLM=http://127.0.0.1:8000/v1"}
-    if os.environ.get("PIKKO_LLM_MODEL"):
-        body["model"] = os.environ["PIKKO_LLM_MODEL"]
+        return {"error": "No AI model is set on this computer. Start it with POCNOTE_LLM=http://127.0.0.1:8000/v1"}
+    if os.environ.get("POCNOTE_LLM_MODEL"):
+        body["model"] = os.environ["POCNOTE_LLM_MODEL"]
     headers = {"Content-Type": "application/json"}
-    if os.environ.get("PIKKO_LLM_KEY"):
-        headers["Authorization"] = "Bearer " + os.environ["PIKKO_LLM_KEY"]
+    if os.environ.get("POCNOTE_LLM_KEY"):
+        headers["Authorization"] = "Bearer " + os.environ["POCNOTE_LLM_KEY"]
     req = urllib.request.Request(base + "/chat/completions", data=json.dumps(body).encode(), headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=120) as r:
@@ -359,15 +359,15 @@ def main():
     nice = code[:5] + "-" + code[5:]
     url = "%s/link?role=agent&code=%s&key=%s" % (RELAY, code, urllib.parse.quote(pairing["key"]))
     info = {"t": "hello", "host": socket.gethostname(), "os": platform.system() + " " + platform.release(),
-            "python": platform.python_version(), "dir": WORKDIR, "llm": bool(os.environ.get("PIKKO_LLM")), "version": VERSION}
+            "python": platform.python_version(), "dir": WORKDIR, "llm": bool(os.environ.get("POCNOTE_LLM")), "version": VERSION}
 
     say("")
-    say("  Pikko is running on this computer.")
+    say("  pocnote is running on this computer.")
     say("")
     say("  Pairing code:  " + nice)
     say("")
-    say("  In Pikko, open Where code runs > Your computer and type the code,")
-    say("  or open this link on your phone:  %s/#pc=%s" % (APP, code))
+    say("  In pocnote, open Where code runs > Your computer and type the code,")
+    say("  or open this link on your phone:  %s/app#pc=%s" % (APP, code))
     say("")
     say("  Your code runs in " + WORKDIR)
     say("  Keep this window open. Press Ctrl+C to stop.")
@@ -397,7 +397,7 @@ def main():
             ws.sock.settimeout(None)
             ws_box["ws"] = ws
             delay = 1
-            say("  Connected to the Pikko relay.")
+            say("  Connected to the pocnote relay.")
             emit(info)
 
             def keepalive(w=ws):
@@ -421,7 +421,7 @@ def main():
                 t, frm = m.get("t"), m.get("from")
                 if t == "app":
                     if m.get("on"):
-                        say("  A device connected (%s)." % (m.get("ua") or "Pikko")[:60])
+                        say("  A device connected (%s)." % (m.get("ua") or "pocnote")[:60])
                         emit(dict(info, to=frm))
                 elif t == "hello":
                     emit(dict(info, to=frm))
@@ -459,4 +459,4 @@ if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:
-        say("\n  Pikko stopped.")
+        say("\n  pocnote stopped.")

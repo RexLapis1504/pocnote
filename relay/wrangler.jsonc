@@ -1,6 +1,6 @@
 {
-  // Pikko relay: pairing rooms for computers, plus Kaggle and Colab pass-through.
-  "name": "pikko-relay",
+  // pocnote relay: pairing rooms for computers, plus Kaggle and Colab pass-through.
+  "name": "pocnote-relay",
   "main": "src/index.js",
   "compatibility_date": "2026-12-10",
   "durable_objects": {

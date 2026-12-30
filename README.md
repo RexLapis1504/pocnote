@@ -1,13 +1,13 @@
-# Pikko
+# pocnote
 
 A minimal, phone-first Python notebook. **Projects** hold **notebooks**; notebooks hold **code and text cells**. One cell is open at a time. Code runs on the device itself, on **your own computer**, on **Kaggle**, or on **Google Colab**.
 
 Live: https://pocnote.pages.dev
 
 ```
- Pikko app (any device)            Pikko relay (Cloudflare Worker)          elsewhere
+ pocnote app (any device)            pocnote relay (Cloudflare Worker)          elsewhere
 ┌──────────────────────┐   wss    ┌──────────────────────────────┐   wss   ┌──────────────────────┐
-│ notebooks, cells     │ ───────► │ /link   one room per pairing │ ◄────── │ pikko.py on your     │
+│ notebooks, cells     │ ───────► │ /link   one room per pairing │ ◄────── │ pocnote.py on your     │
 │ Python in the browser│          │         code (Durable Object)│         │ computer (stdlib)    │
 │ (Pyodide)            │  https   │ /kaggle pass-through, your   │ ──────► │ api.kaggle.com       │
 │                      │ ───────► │         token, never stored  │         │                      │
@@ -20,22 +20,22 @@ Live: https://pocnote.pages.dev
 
 | Folder | What it is |
 |---|---|
-| `web/` | The app (plain HTML and ES modules, CodeMirror 5, Pyodide in a worker) and `pikko.py`, the computer agent |
+| `web/` | The app (plain HTML and ES modules, CodeMirror 5, Pyodide in a worker) and `pocnote.py`, the computer agent |
 | `relay/` | The shared Cloudflare Worker: pairing rooms, Kaggle and Colab pass-through |
 | `tests/` | Unit, end-to-end and browser tests, with stand-ins for Kaggle, Colab and an AI service |
 
 ## Where code runs
 
 - **This phone / this browser:** Python in the browser (Pyodide). Works offline.
-- **Your computer:** run one command, type the code it shows into Pikko. Pair once; the code is kept.
+- **Your computer:** run one command, type the code it shows into pocnote. Pair once; the code is kept.
 
   ```
-  python -c "import urllib.request as u;exec(u.urlopen(u.Request('https://pocnote.pages.dev/pikko.py',None,{'User-Agent':'pikko'})).read())"
+  python -c "import urllib.request as u;exec(u.urlopen(u.Request('https://pocnote.pages.dev/pocnote.py',None,{'User-Agent':'pocnote'})).read())"
   ```
 
-  Only standard Python 3.8+ is needed. Code runs in a separate Python process in `~/Pikko`, with your packages. The link goes out to the relay, so it works on any network and nothing on the computer listens for connections. Options: `--new` for a new pairing code; `PIKKO_LLM`, `PIKKO_LLM_MODEL`, `PIKKO_LLM_KEY` to use your own AI model (for example vLLM) from Pikko.
-- **Kaggle:** paste a Kaggle API token in Where code runs > Kaggle. The token stays in that browser. Each run is a private batch job (`<you>/pikko-runs`) that runs the code cells above with it and shows only that cell's output and charts.
-- **Google Colab:** Google sign-in, then each notebook gets its own Colab session (CPU or T4 GPU). Needs Pikko's Google OAuth client ID in `GOOGLE_CLIENT_ID` in `web/app.js` and Colab API access from Google. Until then, the app says Colab is not switched on.
+  Only standard Python 3.8+ is needed. Code runs in a separate Python process in `~/pocnote`, with your packages. The link goes out to the relay, so it works on any network and nothing on the computer listens for connections. Options: `--new` for a new pairing code; `POCNOTE_LLM`, `POCNOTE_LLM_MODEL`, `POCNOTE_LLM_KEY` to use your own AI model (for example vLLM) from pocnote.
+- **Kaggle:** paste a Kaggle API token in Where code runs > Kaggle. The token stays in that browser. Each run is a private batch job (`<you>/pocnote-runs`) that runs the code cells above with it and shows only that cell's output and charts.
+- **Google Colab:** Google sign-in, then each notebook gets its own Colab session (CPU or T4 GPU). Needs pocnote's Google OAuth client ID in `GOOGLE_CLIENT_ID` in `web/app.js` and Colab API access from Google. Until then, the app says Colab is not switched on.
 
 ## Editing
 

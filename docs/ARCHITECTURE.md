@@ -1,0 +1,124 @@
+# pocnote architecture and module guide
+
+**Bottom line.** pocnote is a static web app and one small Cloudflare Worker. The app runs Python in the browser with Pyodide. To run code on other machines, the app talks to the **relay** (the Worker). The relay connects the app to the user's own computer (through `pocnote.py`), to Kaggle and to Google Colab. pocnote has no server-side database. Notebooks stay in the browser.
+
+```
+ Phone or computer browser                   Cloudflare                       Other machines
+┌──────────────────────────────┐   wss    ┌───────────────────────────┐   wss   ┌──────────────────────────┐
+│ index.html   landing page    │          │ pocnote-relay (Worker)    │ ◄────── │ pocnote.py on the user's │
+│ app.html     the app         │ ───────► │  /link   pairing rooms    │         │ computer (stdlib only)   │
+│  app.js      screens, logic  │          │          (Durable Object  │         │  └ worker Python process │
+│  pyworker.js Python (Pyodide)│  https   │           per code)       │  https  │                          │
+│  sw.js       offline cache   │ ───────► │  /kaggle pass-through     │ ──────► │ api.kaggle.com           │
+│ localStorage notebooks, prefs│          │  /colab  pass-through     │ ──────► │ colaboratory.googleapis  │
+└──────────────────────────────┘          └───────────────────────────┘         └──────────────────────────┘
+```
+
+## 1. How the browser runs Python
+
+The browser cannot run Python by itself. pocnote uses **Pyodide**. Pyodide is the normal CPython interpreter, compiled to **WebAssembly** (a fast, safe instruction format that all modern browsers run).
+
+1. When the app opens, `pyworker.js` starts in a **Web Worker** (a background thread). Python runs there, so a long cell does not freeze the editor.
+2. The worker downloads Pyodide 0.29.4 from the jsDelivr CDN (about 10 MB the first time). The service worker (`sw.js`) caches it, so the next start is fast and works offline.
+3. When you run a cell, the worker reads the `import` lines and downloads the packages the cell needs, for example `numpy`, `pandas` or `matplotlib` (`loadPackagesFromImports`). Pure-Python packages can also come from PyPI with `micropip`.
+4. The worker runs the code with `runPythonAsync`. It sends `print` output, the value of the last line, and errors back to the app as messages.
+5. Charts use matplotlib's `Agg` backend (no screen). After the run, the worker saves each open figure as a PNG and sends it to the app.
+6. Completions come from the same Python: the worker reads real names, attributes and module contents (`__pnb_complete`).
+
+**Limits.** Python in the browser has about 2–4 GB of memory, no GPU, and no packages with native code that Pyodide has not built. It cannot stop a run in the middle, so Stop restarts it. For heavy work, run the cell on your computer or Kaggle.
+
+## 2. Modules
+
+### Web app (`web/`)
+
+| File | What it does |
+|---|---|
+| `index.html` | Landing page. It sends `#pc=` links and the installed app straight to `app.html`. |
+| `app.html` | The app's page: layout, all styles, the editor dock. It loads CodeMirror 5, marked and DOMPurify from cdnjs. |
+| `app.js` | All app logic in one ES module. The sections are listed below. |
+| `pyworker.js` | Python in the browser (Pyodide in a Web Worker), as described in section 1. |
+| `suggest.js` | Small text helpers. The app uses only `firstToken`, which accepts one word of an AI suggestion. |
+| `sw.js` | Service worker. App files load network-first and CDN files cache-first. `pocnote.py` is never cached. |
+| `pocnote.py` | The computer agent, described below. The site serves it so the one-line command can fetch it. |
+| `manifest.webmanifest`, `icon.svg` | Install as an app; the installed app starts at `app.html`. |
+| `_headers` | Cloudflare Pages headers: no caching for `sw.js` and `pocnote.py`. |
+
+**Sections of `app.js`** (search for `// ----------`):
+
+| Section | Responsibility |
+|---|---|
+| preferences (Customise) | Settings and their defaults (`pnb.prefs` in localStorage); device detection (phone, tablet, computer). |
+| data | Projects → notebooks → cells (`pnb.v2`). Saves 250 ms after each change. |
+| toast, popover menus, sheets | Small UI parts. On a computer, sheets show as a right-side panel. |
+| routing | `#p-<project>` and `#n-<project>-<notebook>`; the back button and links work. |
+| home, project | Recent notebook cards and project list; notebook cards with a code preview. |
+| .ipynb import / export | Reads and writes Colab and Jupyter files. |
+| notebook | Cells: one open cell with the CodeMirror editor, run gutter with run numbers, insert bars, hold menu. |
+| running | `runCell` sends the cell to the right place and records the time and the result. |
+| where code runs | The relay link to your computer, Kaggle jobs, and the Colab API client. |
+| phone kernel | Starts and talks to `pyworker.js`. |
+| compute sheet | "Where code runs": the four places and the setup steps for each. |
+| run log | Optional. It records timings and sizes, never code. |
+| customise | The short settings sheet. |
+| editing dock, keyboard | Phone suggestion strip, key row, Run key; Colab and Jupyter shortcuts; Vim. |
+| completions | Names from the running Python plus names the notebook defines. On a computer, a grey preview that Tab accepts. On a phone, names in the strip. Enter is always a new line. |
+| AI | One `chat()` function. The model can be any OpenAI-compatible service or a model on your computer. |
+
+### Computer agent (`web/pocnote.py`)
+
+One file that needs only standard Python 3.8 or newer.
+
+- It makes a pairing code (10 characters, no look-alike letters) and a secret key. It keeps both in `~/.pocnote/agent.json`, so you pair each device once. `--new` makes a new code.
+- It opens an **outgoing** WebSocket to the relay (`/link?role=agent`). It has its own small WebSocket client and supports `HTTPS_PROXY`. Nothing on the computer listens for connections.
+- It runs cells in a **separate Python process** in `~/pocnote`. That process keeps variables between cells, sends output line by line, sends matplotlib figures as PNGs, and gives completions from `rlcompleter`.
+- Stop sends an interrupt (Ctrl+Break on Windows, SIGINT on macOS and Linux). Restart starts a new process. If the process crashes, the agent reports it and starts a new one.
+- Optional: `POCNOTE_LLM`, `POCNOTE_LLM_MODEL` and `POCNOTE_LLM_KEY` let the app use an AI model on that computer, for example vLLM.
+
+### Relay (`relay/src/index.js`)
+
+One Cloudflare Worker that all users share. It stores nothing except each room's key.
+
+| Route | What it does |
+|---|---|
+| `/link?role=agent\|app&code=…` | WebSocket. Each pairing code is its own **Durable Object** (`Room`), so users never see each other's traffic. The first computer that uses a code sets its key; another computer cannot take the code over. A room accepts up to 8 devices. Replies go only to the device that asked. |
+| `/kaggle/<service>/<method>` | Passes four Kaggle API calls to `api.kaggle.com/v1` with the user's own token: SaveKernel, GetKernelSessionStatus, ListKernelSessionOutput, IntrospectToken. |
+| `/colab` | Passes Colab API (MCP) calls to `colaboratory.googleapis.com/mcp` with the user's own Google sign-in. |
+
+App calls are accepted only from `pocnote.pages.dev` and its preview builds.
+
+## 3. Where code runs
+
+| Place | Path of a run | State between cells |
+|---|---|---|
+| This phone or browser | app → `pyworker.js` | Yes |
+| Your computer | app → relay room → `pocnote.py` → worker Python | Yes |
+| Kaggle | app → relay → Kaggle SaveKernel (private `<user>/pocnote-runs`) → poll status → read the log | No. Each run is a new batch job, so the code cells above are sent with it. |
+| Colab | app → relay → Colab MCP `execute_code` in one session per notebook | Yes |
+
+**Kaggle GPU.** Turn on "Use a GPU" under Where code runs → Kaggle. The job then runs on a Kaggle GPU (`enableGpu`). It is a batch job: it takes a minute or two to start. Kaggle gives about 30 GPU hours a week, and GPUs and internet need a phone-verified Kaggle account.
+
+## 4. Data and privacy
+
+- Notebooks, settings and the Kaggle token are in the browser's localStorage. Clearing site data removes them.
+- The relay keeps only each room's key. Tokens and sign-ins travel with each request and are never stored or logged.
+- The opt-in run log keeps timings, sizes, battery and network type. It never keeps code.
+
+## 5. Tests (`tests/`)
+
+| File | What it checks |
+|---|---|
+| `suggest.test.mjs` | Text helpers. |
+| `relay_test.py` | Agent ↔ local relay ↔ app client: runs, charts, Stop, restart, crash, two devices, code ownership, other sites refused. |
+| `connect_ui_test.py` | The app in a browser: typing rules, your computer, Kaggle and Colab against stand-ins. |
+| `ui_test.py`, `desktop_test.py`, `flow_test.py` | Phone screens, computer keyboard and shortcuts, end-to-end flows with AI. |
+| `fake_kaggle_api.py`, `fake_cloud.py`, `fake_llm.py` | Stand-ins for Kaggle, Colab and an AI service. |
+
+The README has the commands to start the stand-ins and run each suite.
+
+## 6. Deploy
+
+```
+cd relay && npx wrangler deploy                                        # relay
+npx wrangler pages deploy web --project-name pocnote --branch main     # app and landing page
+```
+On Windows PowerShell, use `npx.cmd`.

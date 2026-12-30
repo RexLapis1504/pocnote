@@ -14,7 +14,7 @@ import { firstToken } from './suggest.js';
     if (!scriptLoads.has(src)) {
       scriptLoads.set(src, new Promise((res, rej) => {
         const el = document.createElement('script'); el.src = src; el.onload = res;
-        el.onerror = () => { scriptLoads.delete(src); rej(new Error('Could not load a part of Pikko. Check your connection and try again.')); };
+        el.onerror = () => { scriptLoads.delete(src); rej(new Error('Could not load a part of pocnote. Check your connection and try again.')); };
         document.head.appendChild(el);
       }));
     }
@@ -77,9 +77,9 @@ import { firstToken } from './suggest.js';
   const cellOf = (type, src, target = null) => ({ id: uid(), type, src, target });
   const OLD_WELCOME = '# Welcome\nTap a cell to open it; only one cell is open at a time.\n\nWhile you type, swipe the bar above the keyboard: **right** accepts, **up** takes one word, **left** shows the next, **down** asks AI.';
   const welcomeText = () => (DEVICE === 'computer'
-    ? '# Welcome to Pikko\n- **Click a cell** to edit it, then **Ctrl+Enter** to run it.\n- As you type, the rest of a name appears in grey: **Tab** takes it, **Enter** is always a new line.\n- **✦ AI** on a cell writes, explains or fixes code. **Ctrl+M H** lists every shortcut.\n- **The chip at the top** chooses where code runs: this browser, your computer, Kaggle or Colab.'
-    : '# Welcome to Pikko\n- **Tap a cell** to edit it, then **Run**.\n- As you type, names from your code appear above the keyboard. Tap one to insert it.\n- **✦ AI** on a cell writes, explains or fixes code.\n- **The chip at the top** chooses where code runs: this phone, your computer, Kaggle or Colab.');
-  const OLD_WELCOMES = [OLD_WELCOME, '# Welcome to Pikko\n- **Click a cell** to edit it, then **Ctrl+Enter** to run it.\n- As you type, names from your code appear in a small list: **Tab** inserts one.\n- **✦ AI** on a cell writes, explains or fixes code. **Ctrl+M H** lists every shortcut.\n- **The chip at the top** chooses where code runs: this browser, your PC, Colab or Kaggle.', '# Welcome to Pikko\n- **Tap a cell** to edit it, then **Run**.\n- As you type, names from your code appear above the keyboard. Tap one to insert it.\n- **✦ AI** on a cell writes, explains or fixes code.\n- **The chip at the top** chooses where code runs: this phone, your PC, Colab or Kaggle.',
+    ? '# Welcome to pocnote\n- **Click a cell** to edit it, then **Ctrl+Enter** to run it.\n- As you type, the rest of a name appears in grey: **Tab** takes it, **Enter** is always a new line.\n- **✦ AI** on a cell writes, explains or fixes code. **Ctrl+M H** lists every shortcut.\n- **The chip at the top** chooses where code runs: this browser, your computer, Kaggle or Colab.'
+    : '# Welcome to pocnote\n- **Tap a cell** to edit it, then **Run**.\n- As you type, names from your code appear above the keyboard. Tap one to insert it.\n- **✦ AI** on a cell writes, explains or fixes code.\n- **The chip at the top** chooses where code runs: this phone, your computer, Kaggle or Colab.');
+  const OLD_WELCOMES = [OLD_WELCOME, '# Welcome to pocnote\n- **Click a cell** to edit it, then **Ctrl+Enter** to run it.\n- As you type, names from your code appear in a small list: **Tab** inserts one.\n- **✦ AI** on a cell writes, explains or fixes code. **Ctrl+M H** lists every shortcut.\n- **The chip at the top** chooses where code runs: this browser, your PC, Colab or Kaggle.', '# Welcome to pocnote\n- **Tap a cell** to edit it, then **Run**.\n- As you type, names from your code appear above the keyboard. Tap one to insert it.\n- **✦ AI** on a cell writes, explains or fixes code.\n- **The chip at the top** chooses where code runs: this phone, your PC, Colab or Kaggle.',
     '# Welcome\nClick a cell to open it; only one cell is open at a time.\n\nWhile you type, a suggestion appears faintly in your code: **Tab** accepts it, **Alt+→** takes one word, **Alt+]** shows the next, **Ctrl+Space** asks AI. **Ctrl+M H** lists every shortcut.',
     '# Welcome\nTap a cell to open it; only one cell is open at a time.\n\nWhile you type, a suggestion appears faintly in your code. Tap it, or swipe the strip above the keyboard: **right** accepts, **up** takes one word, **left** shows the next, **down** asks AI.'];
   const sampleNotebook = () => ({
@@ -94,7 +94,7 @@ import { firstToken } from './suggest.js';
   function loadData() {
     const d = store.get('pnb.v2', null);
     if (d && Array.isArray(d.projects)) {
-      d.projects.forEach((p) => p.notebooks.forEach((n) => n.cells.forEach((c) => { if (OLD_WELCOMES.includes(c.src)) c.src = welcomeText(); })));
+      d.projects.forEach((p) => p.notebooks.forEach((n) => n.cells.forEach((c) => { const was = c.src.replace('# Welcome to Pikko', '# Welcome to pocnote'); if (OLD_WELCOMES.includes(was) || (was !== c.src && was === welcomeText())) c.src = welcomeText(); })));
       return d;
     }
     const p = { id: uid(), name: 'Getting started', updated: Date.now(), notebooks: [sampleNotebook()] };
@@ -120,6 +120,7 @@ import { firstToken } from './suggest.js';
   let pendingOpen = null; // cell to open after the next route change
   const outputs = new Map(); // cell id -> { items, meta }
   const running = new Set();
+  let execSeq = 0; // run numbers, like Jupyter's [1], [2]
   const cur = () => ({ p: findProject(route.pid), nb: findNotebook(findProject(route.pid), route.nid) });
   const openCell = () => cur().nb && cur().nb.cells.find((c) => c.id === openId);
   const RT = { phone: LOCAL[0], pc: 'Computer', colab: 'Colab', kaggle: 'Kaggle' };
@@ -203,7 +204,7 @@ import { firstToken } from './suggest.js';
   }
 
   function render() {
-    route = parseHash();
+    route = parseHash(); document.body.classList.remove('home');
     setEditing(false);
     if (route.view === 'home') renderHome();
     else if (route.view === 'project') renderProject();
@@ -211,12 +212,23 @@ import { firstToken } from './suggest.js';
   }
 
   // ---------- home: projects ----------
+  const preview = (nb) => { const c = nb.cells.find((k) => k.type === 'code' && k.src.trim()); return c ? c.src.split('\n').slice(0, 3).join('\n') : ''; };
+  const nbCard = (p, n, showProject) => `<div class="card"><button class="grow" data-nb="${p.id}-${n.id}"${showProject ? '' : ` data-open="${n.id}"`}><span class="ctitle">${esc(n.name)}</span>
+      <small>${showProject ? `${esc(p.name)} · ` : ''}${plural(n.cells.length, 'cell')} · ${ago(n.updated)}</small>
+      ${preview(n) ? `<pre class="cprev">${esc(preview(n))}</pre>` : '<pre class="cprev empty">No code yet</pre>'}
+      <span class="crt"><i class="dot" data-s="${n.runtime === 'phone' ? 'ready' : 'off'}"></i>${esc(RT[n.runtime] || LOCAL[0])}</span></button>
+      <button class="icon" data-nbmore="${p.id}-${n.id}" aria-label="Notebook options">${ICON.dots}</button></div>`;
   function renderHome() {
-    setTop({ title: 'Projects' });
+    setTop({ title: 'pocnote' }); document.body.classList.add('home');
     const ps = [...data.projects].sort((a, b) => b.updated - a.updated);
-    $('view').innerHTML = ps.length ? `<ul class="list">${ps.map((p) => `<li><div class="row"><button class="grow" data-open="${p.id}" style="text-align:left"><b>${esc(p.name)}</b><small>${plural(p.notebooks.length, 'notebook')}, edited ${ago(p.updated)}</small></button><button class="icon" data-more="${p.id}" aria-label="Project options">${ICON.dots}</button></div></li>`).join('')}</ul>`
-      : '<div class="empty"><b>No projects yet</b>A project keeps related notebooks together.</div>';
+    const recent = ps.flatMap((p) => p.notebooks.map((n) => [p, n])).sort((a, b) => b[1].updated - a[1].updated).slice(0, 4);
+    $('view').innerHTML = `${recent.length ? `<h2 class="sec">Recent notebooks</h2><div class="cards">${recent.map(([p, n]) => nbCard(p, n, true)).join('')}</div>` : ''}
+      <h2 class="sec">Projects</h2>
+      ${ps.length ? `<ul class="list plist">${ps.map((p) => `<li><div class="row"><span class="pico" aria-hidden="true">${esc(p.name.trim().charAt(0).toUpperCase() || '·')}</span><button class="grow" data-open="${p.id}" style="text-align:left"><b>${esc(p.name)}</b><small>${plural(p.notebooks.length, 'notebook')} · edited ${ago(p.updated)}</small></button><button class="icon" data-more="${p.id}" aria-label="Project options">${ICON.dots}</button></div></li>`).join('')}</ul>`
+        : '<div class="empty"><b>No projects yet</b>A project keeps related notebooks together.</div>'}`;
     $('view').onclick = (e) => {
+      const nbb = e.target.closest('[data-nb]'); if (nbb) { const [pid, nid] = nbb.dataset.nb.split('-'); return go(`n-${pid}-${nid}`); }
+      const nm = e.target.closest('[data-nbmore]'); if (nm) { const [pid, nid] = nm.dataset.nbmore.split('-'); const p = findProject(pid); return notebookMenu(p, findNotebook(p, nid), nm); }
       const o = e.target.closest('[data-open]'); if (o) return go(`p-${o.dataset.open}`);
       const m = e.target.closest('[data-more]'); if (m) projectMenu(findProject(m.dataset.more), m);
     };
@@ -244,11 +256,11 @@ import { firstToken } from './suggest.js';
     const { p } = cur();
     setTop({ title: p.name, back: 'Projects' });
     const nbs = [...p.notebooks].sort((a, b) => b.updated - a.updated);
-    $('view').innerHTML = nbs.length ? `<ul class="list">${nbs.map((n) => `<li><div class="row"><button class="grow" data-open="${n.id}" style="text-align:left"><b>${esc(n.name)}</b><small>${plural(n.cells.length, 'cell')}, runs ${onRT(n.runtime)}, edited ${ago(n.updated)}</small></button><button class="icon" data-more="${n.id}" aria-label="Notebook options">${ICON.dots}</button></div></li>`).join('')}</ul>`
+    $('view').innerHTML = nbs.length ? `<h2 class="sec">${plural(nbs.length, 'notebook')}</h2><div class="cards">${nbs.map((n) => nbCard(p, n, false)).join('')}</div>`
       : '<div class="empty"><b>No notebooks yet</b>Create one, or import a .ipynb file from Colab or Jupyter.</div>';
     $('view').onclick = (e) => {
-      const o = e.target.closest('[data-open]'); if (o) return go(`n-${p.id}-${o.dataset.open}`);
-      const m = e.target.closest('[data-more]'); if (m) notebookMenu(p, findNotebook(p, m.dataset.more), m);
+      const o = e.target.closest('[data-nb]'); if (o) return go(`n-${o.dataset.nb.split('-')[0]}-${o.dataset.nb.split('-')[1]}`);
+      const m = e.target.closest('[data-nbmore]'); if (m) notebookMenu(p, findNotebook(p, m.dataset.nbmore.split('-')[1]), m);
     };
     actions([{ label: 'Import', act: () => importNotebook(p) }, { label: 'New notebook', icon: ICON.plus, primary: true, act: () => newNotebook(p) }]);
     $('menuBtn').onclick = (e) => showPop(e.currentTarget, [
@@ -373,16 +385,18 @@ import { firstToken } from './suggest.js';
   }
   function cellView(c) {
     const el = document.createElement('section');
-    el.className = `cell${c.id === openId ? ' open' : ''}${running.has(c.id) ? ' running' : ''}`;
+    const o0 = outputs.get(c.id);
+    el.className = `cell ${c.type}${c.id === openId ? ' open' : ''}${running.has(c.id) ? ' running' : ''}${o0 && o0.ok === false ? ' failed' : ''}`;
     el.dataset.id = c.id;
+    if (c.type === 'code') el.insertAdjacentHTML('beforeend', `<button class="gut" data-run aria-label="Run this cell" title="Run this cell"><span class="n">${o0 && o0.n ? o0.n : ''}</span>${ICON.play}</button>`);
     if (c.id === openId) {
       const where = c.type === 'code' ? `Runs ${onRT(target(c))}${c.target ? ' (this cell only)' : ''}` : 'Text, formatted with Markdown';
-      el.innerHTML = `<div class="tools"><span class="seg" role="group" aria-label="Cell type"><button data-type="code" aria-pressed="${c.type === 'code'}">Code</button><button data-type="text" aria-pressed="${c.type === 'text'}">Text</button></span><span class="where">${esc(where)}</span>${c.type === 'code' ? `<button class="aibtn" data-ai title="Write, explain or fix this cell with AI">${ICON.spark}AI</button>` : ''}<button class="icon" data-cellmenu aria-label="Cell options">${ICON.dots}</button></div><div class="ed"></div>`;
+      el.insertAdjacentHTML('beforeend', `<div class="tools"><span class="seg" role="group" aria-label="Cell type"><button data-type="code" aria-pressed="${c.type === 'code'}">Code</button><button data-type="text" aria-pressed="${c.type === 'text'}">Text</button></span><span class="where">${esc(where)}</span>${c.type === 'code' ? `<button class="aibtn" data-ai title="Write, explain or fix this cell with AI">${ICON.spark}AI</button>` : ''}<button class="icon" data-cellmenu aria-label="Cell options">${ICON.dots}</button></div><div class="ed"></div>`);
     } else if (c.type === 'code') {
       const pre = document.createElement('pre'); pre.className = 'code cm-s-pnb'; pre.dataset.ph = 'Empty code cell';
       if (c.src) CodeMirror.runMode(c.src, 'python', pre);
       el.appendChild(pre);
-      if (c.target && c.target !== cur().nb.runtime) el.insertAdjacentHTML('afterbegin', `<span class="where" style="float:right;margin-left:8px">${RT[c.target]}</span>`);
+      if (c.target && c.target !== cur().nb.runtime) el.insertAdjacentHTML('afterbegin', `<span class="tag" title="This cell runs ${esc(onRT(c.target))}"><i class="dot" data-s="${c.target === 'pc' ? pc.state : c.target === 'phone' ? phoneState : cloudState(c.target)}"></i>${RT[c.target]}</span>`);
     } else {
       const md = document.createElement('div'); md.className = 'md'; md.dataset.ph = 'Empty text cell';
       if (c.src.trim()) md.innerHTML = DOMPurify.sanitize(marked.parse(c.src));
@@ -394,6 +408,7 @@ import { firstToken } from './suggest.js';
       if (t && t.dataset.type) { setType(c, t.dataset.type); return; }
       if (t && t.hasAttribute('data-cellmenu')) { cellMenu(c, t); return; }
       if (t && t.hasAttribute('data-ai')) { openAI(); return; }
+      if (t && t.hasAttribute('data-run')) { e.stopPropagation(); if (c.id === openId) commitEditor(); runCell(c); return; }
       if (c.id !== openId && !e.target.closest('a')) openCellById(c.id);
     });
     return el;
@@ -497,8 +512,8 @@ import { firstToken } from './suggest.js';
   async function runCell(c) {
     if (running.has(c.id)) return false;
     const where = target(c);
-    outputs.set(c.id, { items: [], meta: '' }); running.add(c.id);
-    const el = document.querySelector(`.cell[data-id="${c.id}"]`); if (el) { el.classList.add('running'); paintOut(outEl(c.id), c.id); }
+    outputs.set(c.id, { items: [], meta: '', n: ++execSeq }); running.add(c.id);
+    const el = document.querySelector(`.cell[data-id="${c.id}"]`); if (el) { el.classList.add('running'); el.classList.remove('failed'); const n = el.querySelector('.gut .n'); if (n) n.textContent = '·'; paintOut(outEl(c.id), c.id); }
     let outChars = 0; const out = (o) => { outChars += (o.text || '').length; pushOut(c.id, o); };
     const t0 = performance.now(); let ok = false; const extra = {};
     const show = (m) => { outputs.get(c.id).meta = m; const el2 = outEl(c.id); if (el2) paintOut(el2, c.id); };
@@ -522,28 +537,28 @@ import { firstToken } from './suggest.js';
     } catch (err) { show(''); out({ kind: 'error', text: friendly(err) }); }
     const ms = performance.now() - t0;
     running.delete(c.id);
-    const o = outputs.get(c.id); o.meta = `${ok ? '' : 'Failed, '}${fmtMs(ms)} ${onRT(where)}${extra.pkgMs > 300 ? `, incl. ${fmtMs(extra.pkgMs)} loading packages` : ''}`;
-    const cel = document.querySelector(`.cell[data-id="${c.id}"]`); if (cel) { cel.classList.remove('running'); paintOut(outEl(c.id), c.id); }
+    const o = outputs.get(c.id); o.ok = ok; o.meta = `${ok ? '' : 'Failed, '}${fmtMs(ms)} ${onRT(where)}${extra.pkgMs > 300 ? `, incl. ${fmtMs(extra.pkgMs)} loading packages` : ''}`;
+    const cel = document.querySelector(`.cell[data-id="${c.id}"]`); if (cel) { cel.classList.remove('running'); cel.classList.toggle('failed', !ok); const n = cel.querySelector('.gut .n'); if (n) n.textContent = o.n; paintOut(outEl(c.id), c.id); }
     logRun({ target: where, ok, ms: Math.round(ms), ...extra, codeChars: c.src.length, codeLines: c.src.split('\n').length, outChars });
     return ok;
   }
 
-  // ---------- where code runs: your computer, Kaggle and Colab, all through the Pikko relay ----------
+  // ---------- where code runs: your computer, Kaggle and Colab, all through the pocnote relay ----------
   // The relay is one shared Cloudflare Worker. Your computer and your devices meet in a room named
   // by a pairing code; Kaggle and Colab calls pass through it with your own token, never stored.
-  const RELAY = (store.get('pnb.relay', '') || (/^(127\.0\.0\.1|localhost)$/.test(location.hostname) ? 'http://127.0.0.1:8787' : 'https://pikko-relay.ebhanan-sai.workers.dev')).replace(/\/+$/, '');
+  const RELAY = (store.get('pnb.relay', '') || (/^(127\.0\.0\.1|localhost)$/.test(location.hostname) ? 'http://127.0.0.1:8787' : 'https://pocnote-relay.ebhanan-sai.workers.dev')).replace(/\/+$/, '');
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   const normCode = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const CODE_OK = /^[A-HJ-NP-Z2-9]{10}$/;
   const niceCode = (c) => `${c.slice(0, 5)}-${c.slice(5)}`;
   // Cloudflare refuses Python's default user agent, so the command names its own.
-  const AGENT_CMD = `python -c "import urllib.request as u;exec(u.urlopen(u.Request('${location.origin}/pikko.py',None,{'User-Agent':'pikko'})).read())"`;
-  const relayDown = () => new Error('Cannot reach the Pikko relay. Check your internet connection.');
+  const AGENT_CMD = `python -c "import urllib.request as u;exec(u.urlopen(u.Request('${location.origin}/pocnote.py',None,{'User-Agent':'pocnote'})).read())"`;
+  const relayDown = () => new Error('Cannot reach the pocnote relay. Check your internet connection.');
 
   // ----- your computer -----
   const pc = { ws: null, state: 'off', note: 'Not connected', info: null, online: false, pending: new Map(), tries: 0, timer: null, beat: null, waiters: [] };
-  const OFFLINE = 'Your computer is offline. Run Pikko on it again; the pairing code stays the same.';
+  const OFFLINE = 'Your computer is offline. Run pocnote on it again; the pairing code stays the same.';
   function setPc(state, note) { pc.state = state; if (note) pc.note = note; paintRuntime(); }
   function failPending(text) { for (const h of pc.pending.values()) { h.out && h.out({ kind: 'error', text }); h.finish(false); } pc.pending.clear(); }
   function pcOpen() {
@@ -645,7 +660,7 @@ import { firstToken } from './suggest.js';
     try {
       if (prefs.kaggleToken.startsWith('{')) { // an older kaggle.json: {"username": ..., "key": ...}
         const j = JSON.parse(prefs.kaggleToken); if (!j.username || !j.key) throw new Error('That kaggle.json has no username or key.');
-        await kaggle('kernels.KernelsApiService/GetKernelSessionStatus', { userName: j.username, kernelSlug: 'pikko-runs' }).catch((e) => { if (/did not accept/.test(e.message)) throw e; });
+        await kaggle('kernels.KernelsApiService/GetKernelSessionStatus', { userName: j.username, kernelSlug: 'pocnote-runs' }).catch((e) => { if (/did not accept/.test(e.message)) throw e; });
         prefs.kaggleUser = j.username;
       } else {
         const j = await kaggle('security.OAuthService/IntrospectToken', { token: prefs.kaggleToken });
@@ -694,7 +709,7 @@ def __pikko_figs():
     // charts from the cells above are closed, so only this cell's charts come back
     const code = [...before, `import sys as _pk_s\nif 'matplotlib.pyplot' in _pk_s.modules: _pk_s.modules['matplotlib.pyplot'].close('all')\nprint(${JSON.stringify(CELL_MARK)})`, c.src].join('\n\n');
     const mark = `<<PIKKO_RUN:${uid()}>>`; // tells this run's log apart from an earlier one
-    const user = prefs.kaggleUser; const kslug = 'pikko-runs';
+    const user = prefs.kaggleUser; const kslug = 'pocnote-runs';
     show('Sending to Kaggle…');
     const s = await kaggle('kernels.KernelsApiService/SaveKernel', { slug: `${user}/${kslug}`, newTitle: kslug, text: `print('${mark}')\n${PY_PRELUDE}\n${code}\n__pikko_figs()\n`,
       language: 'python', kernelType: 'script', isPrivate: true, enableGpu: !!nb.gpu, enableTpu: false, enableInternet: true,
@@ -723,7 +738,7 @@ def __pikko_figs():
   }
 
   // ----- Colab: Google's official Colab API, with your own Google sign-in -----
-  // Google sign-in needs Pikko's own Google OAuth client. Until it is set, Colab says so plainly.
+  // Google sign-in needs pocnote's own Google OAuth client. Until it is set, Colab says so plainly.
   const GOOGLE_CLIENT_ID = '';
   const colab = { token: '', exp: 0, rt: '', acc: '', ready: new Set(), tier: '', busy: false, error: '', seq: 0 };
   const colabSignedIn = () => !!colab.token && Date.now() < colab.exp;
@@ -731,7 +746,7 @@ def __pikko_figs():
   async function googleToken(interactive) {
     if (colabSignedIn()) return colab.token;
     const t = testToken(); if (t) { colab.token = t; colab.exp = Date.now() + 3000e3; return t; }
-    if (!GOOGLE_CLIENT_ID) throw new Error('Colab sign-in is not switched on in this version of Pikko yet. Use your computer or Kaggle for now.');
+    if (!GOOGLE_CLIENT_ID) throw new Error('Colab sign-in is not switched on in this version of pocnote yet. Use your computer or Kaggle for now.');
     if (!interactive) throw new Error('Sign in to Google first: Where code runs > Google Colab.');
     await loadScript('https://accounts.google.com/gsi/client');
     return new Promise((resolve, reject) => {
@@ -747,7 +762,7 @@ def __pikko_figs():
     let r; try {
       r = await fetch(`${RELAY}/colab`, { method: 'POST', headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
         body: JSON.stringify({ jsonrpc: '2.0', id: ++colab.seq, method: 'tools/call', params: { name: tool, arguments: args } }) });
-    } catch { throw new Error('UNAVAILABLE: cannot reach the Pikko relay'); }
+    } catch { throw new Error('UNAVAILABLE: cannot reach the pocnote relay'); }
     const raw = await r.text();
     if (r.status === 401) { colab.token = ''; throw new Error('Colab: your Google sign-in expired. Sign in again.'); }
     if (r.status === 403) throw new Error(`PERMISSION_DENIED: ${raw.slice(0, 300)}`);
@@ -877,12 +892,12 @@ def __pikko_figs():
       if (pc.state === 'ready' && pc.info) {
         pcPanel = `<div class="conn"><b>Connected to ${esc(pc.info.host)}</b><span>Python ${esc(pc.info.python)} · your code runs in ${esc(pc.info.dir)}</span></div>
           <div class="prow"><button class="btn" id="cPcRestart">Restart Python</button><button class="btn" id="cPcForget">Disconnect</button></div>
-          ${DEVICE === 'computer' ? `<div class="phonebox"><div id="qr" aria-label="QR code for your phone"></div><p><b>Use this computer from your phone.</b> Scan with the phone camera to open Pikko connected to it.</p></div>` : ''}`;
+          ${DEVICE === 'computer' ? `<div class="phonebox"><div id="qr" aria-label="QR code for your phone"></div><p><b>Use this computer from your phone.</b> Scan with the phone camera to open pocnote connected to it.</p></div>` : ''}`;
       } else {
         pcPanel = `<ol class="steps">
           <li><b>On your computer, run this</b>
             <div class="cmd"><code id="cCmd">${esc(AGENT_CMD)}</code><button class="btn sm" id="cCopyCmd">Copy</button></div>
-            <small>Needs Python 3.8 or newer, nothing else. On Windows, if <code>python</code> is not found, use <code>py</code>. Or <a href="pikko.py" download>download pikko.py</a> and run <code>python pikko.py</code>.</small></li>
+            <small>Needs Python 3.8 or newer, nothing else. On Windows, if <code>python</code> is not found, use <code>py</code>. Or <a href="pocnote.py" download>download pocnote.py</a> and run <code>python pocnote.py</code>.</small></li>
           <li><b>Type the pairing code it shows</b>
             <div class="pair"><input id="cCode" value="${esc(prefs.pcCode ? niceCode(prefs.pcCode) : '')}" placeholder="ABCDE-FGHJK" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Pairing code"><button class="btn primary" id="cPair">Connect</button></div></li></ol>
           ${prefs.pcCode ? `<p class="note" data-s="${pc.state}">${esc(pc.note)}</p><div class="prow"><button class="btn" id="cPcForget">Forget this computer</button></div>` : ''}`;
@@ -891,20 +906,20 @@ def __pikko_figs():
     let kgPanel = '';
     if (sel === 'kaggle') {
       kgPanel = prefs.kaggleUser
-        ? `<div class="conn"><b>Connected as ${esc(prefs.kaggleUser)}</b><span>Each run is a fresh Kaggle job and takes a minute or two to start. Pikko sends the code cells above with it and shows only this cell's output.</span></div>${gpu}
+        ? `<div class="conn"><b>Connected as ${esc(prefs.kaggleUser)}</b><span>Each run is a fresh Kaggle job and takes a minute or two to start. pocnote sends the code cells above with it and shows only this cell's output.</span></div>${gpu}<small class="dim">GPUs and internet in Kaggle jobs need a phone-verified Kaggle account (Kaggle settings, Phone verification). Kaggle gives about 30 GPU hours a week.</small>
           <div class="prow"><button class="btn" id="cKgForget">Disconnect Kaggle</button></div>`
         : `<ol class="steps">
           <li><b>Create a token on Kaggle</b><div class="prow"><a class="btn" href="https://www.kaggle.com/settings" target="_blank" rel="noopener">Open Kaggle settings</a></div>
             <small>Under <b>API</b>, choose <b>Generate New Token</b> and copy it.</small></li>
           <li><b>Paste it here</b><div class="pair"><input id="cKgTok" type="password" placeholder="KGAT_…" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Kaggle token"><button class="btn primary" id="cKgGo">${kg.busy ? 'Checking…' : 'Connect'}</button></div>
-            <small>The token stays in this browser. Pikko uses it only to run your cells on Kaggle.</small></li></ol>
+            <small>The token stays in this browser. pocnote uses it only to run your cells on Kaggle.</small></li></ol>
           ${kg.error ? `<p class="note" data-s="error">${esc(kg.error)}</p>` : ''}`;
     }
     let coPanel = '';
     if (sel === 'colab') {
       const can = !!GOOGLE_CLIENT_ID || !!testToken();
       coPanel = !can
-        ? '<p class="note">Colab needs Google sign-in, which is not switched on in this version of Pikko yet. Use Your computer or Kaggle for now.</p>'
+        ? '<p class="note">Colab needs Google sign-in, which is not switched on in this version of pocnote yet. Use Your computer or Kaggle for now.</p>'
         : colabSignedIn()
           ? `<div class="conn"><b>Signed in to Google</b><span>${colab.tier ? `Colab plan: ${esc(colab.tier.replace(/^SUBSCRIPTION_TIER_/, '').toLowerCase())}. ` : ''}Each notebook gets its own Colab session, so variables carry between cells.</span></div>${gpu}
             <div class="prow">${colab.rt ? '<button class="btn" id="cCoStop">Stop Colab runtime</button>' : ''}<button class="btn" id="cCoOut">Sign out</button></div>`
@@ -947,7 +962,7 @@ def __pikko_figs():
     q('#cGpu')?.addEventListener('click', () => { if (!nb) return; nb.gpu = !nb.gpu; touch(cur().p, nb); paintCompute(); });
     const qr = q('#qr');
     if (qr) loadScript('https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js').then(() => {
-      qr.textContent = ''; new QRCode(qr, { text: `${location.origin}/#pc=${prefs.pcCode}`, width: 148, height: 148, colorDark: '#000000', colorLight: '#ffffff' });
+      qr.textContent = ''; new QRCode(qr, { text: `${location.origin}${location.pathname}#pc=${prefs.pcCode}`, width: 148, height: 148, colorDark: '#000000', colorLight: '#ffffff' });
     }).catch(() => { qr.textContent = ''; });
     q('#cRestart').addEventListener('click', () => { worker && worker.terminate(); phoneRuns.clear(); startWorker(); toast('Python restarted. Its variables were cleared.'); });
     q('#cLog').addEventListener('click', (e) => { prefs.logging = !prefs.logging; savePrefs(); e.currentTarget.setAttribute('aria-checked', prefs.logging); });
@@ -1127,7 +1142,7 @@ def __pikko_figs():
     ['Run', [['Ctrl+Enter', 'Run cell'], ['Shift+Enter', 'Run cell, go to next'], ['Alt+Enter', 'Run cell, add one below'], ['Ctrl+F9', 'Run all'], ['Ctrl+F8', 'Run cells before'], ['Ctrl+F10', 'Run this cell and after'], ['Ctrl+M I', 'Stop running'], ['Ctrl+M .', 'Restart Python']]],
     ['Cells (Colab)', [['Ctrl+M A', 'Add code cell above'], ['Ctrl+M B', 'Add code cell below'], ['Ctrl+M D', 'Delete cell'], ['Ctrl+M Z', 'Undo delete'], ['Ctrl+M M', 'Make text cell'], ['Ctrl+M Y', 'Make code cell'], ['Ctrl+M K / J', 'Move cell up / down'], ['Ctrl+M P / N', 'Previous / next cell'], ['Ctrl+M L', 'Line numbers on or off'], ['Ctrl+M H', 'This list']]],
     ['Command mode (Jupyter)', [['Esc', 'Leave the editor, keep the cell selected'], ['Enter', 'Edit the selected cell'], ['A / B', 'Add cell above / below'], ['D D', 'Delete cell'], ['Z', 'Undo delete'], ['M / Y', 'Text / code cell'], ['J K or ↓ ↑', 'Next / previous cell'], ['Esc again', 'Close the cell']]],
-    ['Editing', [['Tab', 'Accept the suggestion (else indent)'], ['Alt+→', 'Accept one word'], ['Alt+]', 'Next suggestion'], ['Ctrl+Space', 'Ask AI'], ['Esc', 'Dismiss the suggestion'], ['Ctrl+/', 'Comment lines on or off'], ['Ctrl+S', 'Save (Pikko also saves as you type)']]],
+    ['Editing', [['Tab', 'Accept the suggestion (else indent)'], ['Alt+→', 'Accept one word'], ['Alt+]', 'Next suggestion'], ['Ctrl+Space', 'Ask AI'], ['Esc', 'Dismiss the suggestion'], ['Ctrl+/', 'Comment lines on or off'], ['Ctrl+S', 'Save (pocnote also saves as you type)']]],
   ];
   function openShortcuts() {
     openSheet(`<h2>Keyboard shortcuts</h2>${prefs.keymap === 'vim' ? '<p>Vim keys are on: Shift+Esc leaves the editor; :w saves, :q closes the cell.</p>' : ''}${SHORTCUTS.map(([h, rows]) => `<h3>${h}</h3><dl class="keys-list">${rows.map(([k, d]) => `<dt>${k.split(' ').map((x) => (/^[A-Za-z]+\+|^[A-Z.\/↓↑]$|^Esc|^Enter|^Tab/.test(x) ? `<kbd>${esc(x)}</kbd>` : esc(x))).join(' ')}</dt><dd>${esc(d)}</dd>`).join('')}</dl>`).join('')}`);
@@ -1312,7 +1327,7 @@ def __pikko_figs():
       if (!r.ok) throw new Error(`The AI service answered ${r.status}${r.status === 401 || r.status === 403 ? ': check the API key' : r.status === 404 ? ': check the address and model name' : r.status === 429 ? ': too many requests, wait a moment' : ''}.`);
     } else {
       await pcReady();
-      if (!pc.info.llm) throw new Error('Your computer has no AI model set. Start Pikko there with PIKKO_LLM set (for example PIKKO_LLM=http://127.0.0.1:8000/v1), or choose "AI service".');
+      if (!pc.info.llm) throw new Error('Your computer has no AI model set. Start pocnote there with POCNOTE_LLM set (for example POCNOTE_LLM=http://127.0.0.1:8000/v1), or choose "AI service".');
       r = { json: () => pcChat({ temperature: 0.2, max_tokens: maxTokens, messages }) };
     }
     const j = await r.json();
@@ -1328,7 +1343,7 @@ def __pikko_figs():
       ${prefs.ai ? `<div class="set"><span>Model from</span>${seg('aiVia', [['pc', 'My computer'], ['direct', 'AI service']])}</div>
       ${prefs.aiVia === 'direct'
         ? `${field('aiUrl', 'Address', 'https://openrouter.ai/api/v1  or  http://127.0.0.1:8000/v1')}${field('aiModel', 'Model', 'for example qwen/qwen-2.5-coder-32b-instruct')}${field('aiKey', 'API key (if the service needs one)', 'kept in this browser only', 'password')}`
-        : `<p>Uses a model running on your connected computer, for example vLLM or Ollama. Start Pikko there with PIKKO_LLM set to the model's address, for example <code>PIKKO_LLM=http://127.0.0.1:8000/v1</code>.</p>`}
+        : `<p>Uses a model running on your connected computer, for example vLLM or Ollama. Start pocnote there with POCNOTE_LLM set to the model's address, for example <code>POCNOTE_LLM=http://127.0.0.1:8000/v1</code>.</p>`}
       <div class="prow"><button class="btn" data-aitest>Test AI</button><span class="aistate" id="aiState">${aiReady() ? 'Ready' : ''}</span></div>` : ''}`;
   }
   function bindAiSetup(host, repaint) {
@@ -1434,7 +1449,7 @@ def __pikko_figs():
   }
   // ---------- start ----------
   applyPrefs();
-  // A link like #pc=ABCDEFGHJK comes from Pikko on a computer (its printout or QR code). Save it, drop it from the address bar, connect.
+  // A link like #pc=ABCDEFGHJK comes from pocnote on a computer (its printout or QR code). Save it, drop it from the address bar, connect.
   function takeConnectLink() {
     const m = location.hash.match(/^#pc=([A-Za-z0-9-]+)$/); if (!m) return false;
     history.replaceState(null, '', location.pathname);

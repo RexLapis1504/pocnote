@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stand-in for Kaggle's API (api.kaggle.com/v1/...), for tests. Implements the four calls Pikko
+"""Stand-in for Kaggle's API (api.kaggle.com/v1/...), for tests. Implements the four calls pocnote
 uses, in the official SDK's request and response shapes. SaveKernel runs the script with this
 Python in the background and keeps a Kaggle-style JSON log. Usage: python3 fake_kaggle_api.py PORT"""
 import json, subprocess, sys, threading, time
