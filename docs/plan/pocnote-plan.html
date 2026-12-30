@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>pocnote: plan and architecture</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+@page{size:A4;margin:18mm 17mm 18mm 17mm}
+:root{--ink:#0a0a0a;--soft:#5d5d66;--line:#e3e3e8;--tint:#f4f4f6;--accent:#2f6fec;--ok:#1f9d5b;--warn:#b07600;--bad:#c8261b}
+*{box-sizing:border-box}
+body{margin:0;font:10.5pt/1.55 Geist,system-ui,sans-serif;color:var(--ink)}
+h1{font-size:30pt;line-height:1.05;letter-spacing:-.03em;margin:0 0 10pt;font-weight:700}
+h2{font-size:16pt;letter-spacing:-.015em;margin:0 0 8pt;font-weight:650;break-after:avoid}
+h3{font-size:11.5pt;margin:14pt 0 4pt;font-weight:600;break-after:avoid}
+p{margin:0 0 7pt}
+.mark{font:600 13pt "Geist Mono",monospace;letter-spacing:-.03em}
+.mark::after{content:"";display:inline-block;width:.5em;height:2px;margin-left:2px;background:var(--accent);vertical-align:-1px}
+.cover{height:257mm;display:flex;flex-direction:column;break-after:page}
+.cover .top{display:flex;justify-content:space-between;align-items:center;color:var(--soft);font-size:9.5pt}
+.cover .mid{margin-top:58mm}
+.cover .lede{font-size:13pt;color:var(--soft);max-width:135mm}
+.cover .meta{margin-top:auto;display:grid;grid-template-columns:repeat(3,1fr);gap:8mm;border-top:1px solid var(--line);padding-top:6mm;font-size:9.5pt}
+.cover .meta b{display:block;font-weight:600}
+.cover .meta span{color:var(--soft)}
+section{break-before:page}
+.bluf{border:1.5px solid var(--ink);border-radius:10pt;padding:11pt 13pt;margin:0 0 12pt}
+.bluf b{display:block;font-size:9pt;color:var(--soft);font-weight:500;margin-bottom:3pt}
+.bluf p{margin:0;font-size:11.5pt}
+ul,ol{margin:0 0 8pt;padding-left:15pt}
+li{margin:0 0 3pt}
+table{width:100%;border-collapse:collapse;margin:4pt 0 10pt;font-size:9.5pt;break-inside:avoid}
+th{text-align:left;font-weight:600;border-bottom:1.5px solid var(--ink);padding:5pt 6pt 4pt}
+td{border-bottom:1px solid var(--line);padding:5pt 6pt;vertical-align:top}
+td:first-child{font-weight:500;white-space:nowrap}
+code,.mono{font:8.8pt "Geist Mono",monospace}
+code{background:var(--tint);padding:.5pt 3pt;border-radius:3pt}
+.fig{border:1px solid var(--line);border-radius:10pt;padding:10pt;margin:6pt 0 4pt;break-inside:avoid}
+.cap{font-size:8.8pt;color:var(--soft);margin:3pt 0 12pt}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:9mm}
+.sprint{border-left:3pt solid var(--accent);padding:2pt 0 2pt 10pt;margin:0 0 11pt;break-inside:avoid}
+.sprint h3{margin:0 0 2pt}
+.sprint .when{font-size:9pt;color:var(--soft);margin-bottom:4pt}
+.sprint .gate{font-size:9.5pt;margin-top:3pt}
+.sprint .gate b{font-weight:600}
+.pill{display:inline-block;font-size:8pt;font-weight:600;padding:1pt 6pt;border-radius:20pt;vertical-align:1pt}
+.pill.live{background:#e4f5ec;color:var(--ok)}.pill.wait{background:#fff3d6;color:var(--warn)}.pill.todo{background:var(--tint);color:var(--soft)}
+.you{background:var(--tint);border-radius:10pt;padding:10pt 13pt;break-inside:avoid}
+.you ol{margin:4pt 0 0}
+.sprints{font-size:9.8pt}.sprints .sprint{margin-bottom:8pt}.sprints li{margin-bottom:1.5pt}.sprints h3{font-size:11pt}
+.foot{position:fixed;bottom:-11mm;left:0;right:0;font-size:8pt;color:var(--soft);display:flex;justify-content:space-between}
+</style>
+</head>
+<body>
+
+<div class="cover">
+  <div class="top"><span class="mark">pocnote</span><span>Plan and architecture · 30 December 2026</span></div>
+  <div class="mid">
+    <h1>Python on your phone.<br>Run it on any machine you have.</h1>
+    <p class="lede">What pocnote is today, how it is built, and what the next four sprints deliver.</p>
+  </div>
+  <div class="meta">
+    <div><b>Live</b><span>pocnote.pages.dev</span></div>
+    <div><b>Source</b><span>github.com/RexLapis1504/pocnote</span></div>
+    <div><b>Owner</b><span>Ebhanan Sunil (Rex)</span></div>
+  </div>
+</div>
+
+<section>
+  <h2>1. Bottom line</h2>
+  <div class="bluf"><b>Bottom line</b><p>pocnote works end to end today. A student can write Python on a phone and run each cell on the phone, on their own computer from anywhere, or on Kaggle's free GPUs. The next sprints finish the editor experience, switch on Colab (after Google approves access), and test with 8 to 10 students before the Android app.</p></div>
+
+  <h3>Status on 30 December 2026</h3>
+  <table>
+    <tr><th>Part</th><th>Status</th><th>Notes</th></tr>
+    <tr><td>Web app and landing page</td><td><span class="pill live">Live</span></td><td>pocnote.pages.dev (landing) and /app (notebook). Installs as an app.</td></tr>
+    <tr><td>Python on the phone</td><td><span class="pill live">Live</span></td><td>Pyodide in the browser. Works offline after the first load.</td></tr>
+    <tr><td>Your computer</td><td><span class="pill live">Live</span></td><td>One command, one pairing code. Tested through the live relay: a cell ran in 0.7 s.</td></tr>
+    <tr><td>Kaggle (CPU and GPU)</td><td><span class="pill live">Live</span></td><td>Paste a Kaggle token. Built to the official SDK. Not yet tried with a real token.</td></tr>
+    <tr><td>Google Colab</td><td><span class="pill wait">Waiting</span></td><td>Built and tested against a stand-in. Needs a Google OAuth client and Google's approval.</td></tr>
+    <tr><td>Learn mode, command palette</td><td><span class="pill todo">Not started</span></td><td>Planned for sprints 1 and 2.</td></tr>
+    <tr><td>Android app</td><td><span class="pill todo">Not started</span></td><td>Planned for sprint 4.</td></tr>
+  </table>
+  <p>Automated tests: 148 checks in 6 suites (relay, app on phone and computer, Kaggle and Colab stand-ins, typing rules, AI flows). All pass.</p>
+
+  <h3>What changed this week</h3>
+  <ul>
+    <li><b>Any user can connect a computer.</b> The old setup (Go, Jupyter, a tunnel) worked only on Rex's PC. Now one shared Cloudflare relay connects each user's computer to their own app.</li>
+    <li><b>Typing no longer fights the user.</b> Enter is always a new line. Suggestions show as grey text (Tab takes them) on a computer, and as words above the keyboard on a phone.</li>
+    <li><b>New look.</b> Code cells are blocks with a run button and a run number. Home shows recent notebooks. A landing page explains the product.</li>
+    <li><b>Renamed to pocnote</b>, put in git, and pushed to GitHub.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>2. Architecture</h2>
+  <p>pocnote has three parts: a <b>static web app</b>, one shared <b>relay</b> on Cloudflare, and an optional <b>agent</b> on the user's computer. There is no database. Notebooks stay in the user's browser.</p>
+  <div class="fig">
+  <svg viewBox="0 0 680 330" width="100%" font-family="Geist, sans-serif" font-size="11">
+    <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0a0a0a"/></marker></defs>
+    <rect x="10" y="30" width="200" height="270" rx="12" fill="#f4f4f6" stroke="#0a0a0a"/>
+    <text x="24" y="52" font-weight="600" font-size="12.5">Phone or computer browser</text>
+    <rect x="24" y="66" width="172" height="44" rx="8" fill="#fff" stroke="#c9c9cf"/><text x="34" y="84" font-weight="600">Landing page</text><text x="34" y="99" fill="#5d5d66">index.html</text>
+    <rect x="24" y="118" width="172" height="62" rx="8" fill="#fff" stroke="#2f6fec" stroke-width="1.5"/><text x="34" y="136" font-weight="600">The app</text><text x="34" y="151" fill="#5d5d66">app.html + app.js</text><text x="34" y="166" fill="#5d5d66">screens, cells, editor</text>
+    <rect x="24" y="188" width="172" height="44" rx="8" fill="#fff" stroke="#c9c9cf"/><text x="34" y="206" font-weight="600">Python (Pyodide)</text><text x="34" y="221" fill="#5d5d66">pyworker.js, Web Worker</text>
+    <rect x="24" y="240" width="172" height="44" rx="8" fill="#fff" stroke="#c9c9cf"/><text x="34" y="258" font-weight="600">Browser storage</text><text x="34" y="273" fill="#5d5d66">notebooks, settings</text>
+
+    <rect x="250" y="80" width="180" height="170" rx="12" fill="#fff" stroke="#0a0a0a"/>
+    <text x="264" y="102" font-weight="600" font-size="12.5">pocnote-relay</text><text x="264" y="117" fill="#5d5d66">Cloudflare Worker</text>
+    <rect x="264" y="128" width="152" height="34" rx="7" fill="#eef3fe" stroke="#2f6fec"/><text x="274" y="149"><tspan font-weight="600">/link</tspan> one room per code</text>
+    <rect x="264" y="168" width="152" height="34" rx="7" fill="#f4f4f6"/><text x="274" y="189"><tspan font-weight="600">/kaggle</tspan> pass-through</text>
+    <rect x="264" y="208" width="152" height="34" rx="7" fill="#f4f4f6"/><text x="274" y="229"><tspan font-weight="600">/colab</tspan> pass-through</text>
+
+    <rect x="470" y="30" width="200" height="96" rx="12" fill="#fff" stroke="#0a0a0a"/>
+    <text x="484" y="52" font-weight="600" font-size="12.5">User's computer</text>
+    <text x="484" y="70" fill="#5d5d66">pocnote.py (standard Python)</text>
+    <rect x="484" y="80" width="172" height="34" rx="7" fill="#f4f4f6"/><text x="494" y="101">worker Python in ~/pocnote</text>
+    <rect x="470" y="160" width="200" height="50" rx="12" fill="#fff" stroke="#0a0a0a"/><text x="484" y="181" font-weight="600" font-size="12.5">Kaggle</text><text x="484" y="198" fill="#5d5d66">api.kaggle.com · GPU jobs</text>
+    <rect x="470" y="230" width="200" height="50" rx="12" fill="#fff" stroke="#c9c9cf" stroke-dasharray="4 3"/><text x="484" y="251" font-weight="600" font-size="12.5">Google Colab</text><text x="484" y="268" fill="#5d5d66">Colab API (after approval)</text>
+
+    <path d="M196 145 L262 145" stroke="#2f6fec" stroke-width="1.6" marker-end="url(#a)"/>
+    <path d="M196 158 L262 185" stroke="#0a0a0a" stroke-width="1.2" marker-end="url(#a)"/>
+    <path d="M196 170 L262 225" stroke="#0a0a0a" stroke-width="1.2" marker-end="url(#a)"/>
+    <path d="M110 180 L110 188" stroke="#0a0a0a" stroke-width="1.2"/>
+    <path d="M468 78 L418 140" stroke="#2f6fec" stroke-width="1.6" marker-end="url(#a)"/>
+    <path d="M416 185 L468 185" stroke="#0a0a0a" stroke-width="1.2" marker-end="url(#a)"/>
+    <path d="M416 225 L468 252" stroke="#0a0a0a" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#a)"/>
+    <text x="368" y="66" fill="#2f6fec" font-size="10">outgoing link</text>
+    <text x="210" y="320" fill="#5d5d66" font-size="10">Blue: the link to the user's computer. Both ends connect out to the relay, so no ports open anywhere.</text>
+  </svg>
+  </div>
+  <p class="cap">Figure 1. The three parts and the four places where code runs.</p>
+
+  <table>
+    <tr><th>Part</th><th>Files</th><th>Job</th></tr>
+    <tr><td>Landing page</td><td><code>web/index.html</code></td><td>Explains the product. Links from a computer go straight to the app.</td></tr>
+    <tr><td>App</td><td><code>web/app.html</code>, <code>app.js</code></td><td>Projects, notebooks, cells, editor, settings, and the clients for the computer, Kaggle and Colab.</td></tr>
+    <tr><td>Browser Python</td><td><code>web/pyworker.js</code></td><td>Runs cells with Pyodide in a background thread.</td></tr>
+    <tr><td>Offline cache</td><td><code>web/sw.js</code></td><td>Keeps the app and Python available without a network.</td></tr>
+    <tr><td>Agent</td><td><code>web/pocnote.py</code></td><td>Runs on the user's computer. Keeps the pairing code and runs cells in a separate Python process.</td></tr>
+    <tr><td>Relay</td><td><code>relay/src/index.js</code></td><td>Pairing rooms (one Durable Object per code), plus Kaggle and Colab pass-through. Stores only each room's key.</td></tr>
+    <tr><td>Tests</td><td><code>tests/</code></td><td>148 checks with stand-ins for Kaggle, Colab and an AI service.</td></tr>
+  </table>
+  <p>The module guide in the repository (<code>docs/ARCHITECTURE.md</code>) describes every section of <code>app.js</code>.</p>
+</section>
+
+<section>
+  <h2>3. How each run works</h2>
+  <div class="two">
+    <div>
+      <h3>On the phone (Pyodide)</h3>
+      <p>Pyodide is the normal CPython interpreter, compiled to WebAssembly so that the browser can run it.</p>
+      <ol>
+        <li>The app starts <code>pyworker.js</code> in a background thread. It downloads Pyodide once (about 10 MB), and the cache keeps it.</li>
+        <li>For each cell, the worker reads the imports and downloads the packages that the cell needs, for example numpy or matplotlib.</li>
+        <li>It runs the code and sends back the printed text, the last value, errors and charts (as PNG images).</li>
+      </ol>
+      <p><b>Limits:</b> no GPU, about 2–4 GB of memory, and only packages that Pyodide has built. Stop restarts Python.</p>
+
+      <h3>On your computer</h3>
+      <ol>
+        <li>The user runs one command. It fetches <code>pocnote.py</code> and runs it with the Python already installed. Nothing is installed.</li>
+        <li>The agent shows a 10-character code and opens an outgoing link to the relay.</li>
+        <li>The user types the code once. The app joins the same room.</li>
+        <li>A run goes app → relay → agent → worker Python in <code>~/pocnote</code>. Output comes back the same way.</li>
+      </ol>
+      <p>The computer must stay on, with the agent running. Pairing works from any network.</p>
+    </div>
+    <div>
+      <h3>On Kaggle</h3>
+      <ol>
+        <li>The user pastes a Kaggle API token. It stays in the browser.</li>
+        <li>A run saves a private Kaggle script (<code>&lt;user&gt;/pocnote-runs</code>) that holds the cells above plus this cell, with the GPU on or off.</li>
+        <li>The app checks the job status every 4 seconds, then reads the log and the charts.</li>
+      </ol>
+      <p>Each run is a new batch job, so it takes a minute or two to start. Kaggle gives about 30 GPU hours a week. GPUs and internet need a phone-verified Kaggle account.</p>
+
+      <h3>On Colab (after approval)</h3>
+      <ol>
+        <li>The user signs in with Google in the browser.</li>
+        <li>The app calls Google's official Colab API through the relay: it starts a runtime (CPU or T4) and keeps one session for each notebook, so variables stay between cells.</li>
+      </ol>
+      <p>pocnote never connects into free Colab through tunnels. That breaks Colab's rules.</p>
+
+      <h3>Security</h3>
+      <ul>
+        <li>A pairing code gives full use of the computer's Python. Codes have about 50 bits of chance, each code belongs to one computer, and only pocnote's own site can join a room.</li>
+        <li>Tokens and sign-ins are never stored by the relay.</li>
+        <li>Next step: the agent asks for approval when a new device joins (sprint 1).</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="sprints">
+  <h2>4. Next sprints</h2>
+  <p>Four two-week sprints. Each sprint ends with a gate: a test that must pass before the next sprint starts.</p>
+
+  <div class="sprint"><h3>Sprint 1: Finish the editor and make the computer link safe</h3><div class="when">4 to 15 January 2027</div>
+    <ul>
+      <li>UI: command palette (search every action), drag to reorder cells, fold long outputs, mark the error line in the code, a clear empty state for a new notebook.</li>
+      <li>Design check: screenshots at 360 and 412 px wide, light and dark, for every screen; accessibility score 90 or more.</li>
+      <li>Agent: approve each new device on the computer; option to start with Windows; publish as <code>pip install pocnote</code> (needs Rex's approval to publish on PyPI).</li>
+      <li>Kaggle: test with Rex's real token, GPU on and off.</li>
+    </ul>
+    <p class="gate"><b>Gate:</b> Rex runs a full lesson-sized notebook on the phone, the computer and Kaggle without help.</p></div>
+
+  <div class="sprint"><h3>Sprint 2: Colab and files</h3><div class="when">18 to 29 January 2027</div>
+    <ul>
+      <li>Colab: switch on Google sign-in when the OAuth client and Google's approval are ready; test with Rex's account.</li>
+      <li>Files: upload a CSV to the phone, the computer folder or a Kaggle job; download results.</li>
+      <li>Packages: an "Install" action for the phone Python (micropip) and the computer (pip).</li>
+      <li>Learn mode, first version: 5 short lessons on top of real notebooks.</li>
+    </ul>
+    <p class="gate"><b>Gate:</b> a cell that reads an uploaded CSV gives the same result in all four places.</p></div>
+
+  <div class="sprint"><h3>Sprint 3: Test with students</h3><div class="when">1 to 12 February 2027</div>
+    <ul>
+      <li>8 to 10 students do 5 set tasks (write a loop, fix an error, move a slow cell to the computer, change the code size, use AI).</li>
+      <li>Fix the top 5 problems they find.</li>
+      <li>Own domain, privacy policy page, and Google verification (needed for more than 100 Colab users).</li>
+    </ul>
+    <p class="gate"><b>Gate:</b> first output in under 60 seconds; 4 of 5 tasks done without help; ease score (SUS) above 75.</p></div>
+
+  <div class="sprint"><h3>Sprint 4: Android app</h3><div class="when">15 to 26 February 2027</div>
+    <ul>
+      <li>React Native (Expo) app that uses the same web core first, then native parts where they help: keyboard row, haptics, files.</li>
+      <li>Play Store internal testing track.</li>
+    </ul>
+    <p class="gate"><b>Gate:</b> the Android app passes the same 148 checks.</p></div>
+
+  <p><b>After sprint 4:</b> the Rust suggestion core, and the research track: a library that sends each cell to the best device automatically, using the run log.</p>
+</section>
+
+<section>
+  <h2>5. Actions for Rex</h2>
+  <div class="you">
+    <b>Needed for Colab</b>
+    <ol>
+      <li>Create a Google Cloud project "pocnote" with billing on.</li>
+      <li>Turn on the Colab API: <code>gcloud services enable colaboratory.googleapis.com</code>.</li>
+      <li>Ask Google for access: email colaboratory-team@google.com with the use case and the project ID.</li>
+      <li>Set up the consent screen: External, Testing, add test users, add the scope <code>https://www.googleapis.com/auth/colaboratory</code>.</li>
+      <li>Create a Web OAuth client with the origin <code>https://pocnote.pages.dev</code>. Send the Client ID (not the secret).</li>
+    </ol>
+  </div>
+  <div class="you" style="margin-top:8pt">
+    <b>Other decisions</b>
+    <ol>
+      <li>Try Kaggle with your own token (Kaggle settings → API → Generate New Token).</li>
+      <li>Approve publishing the agent to PyPI as <code>pocnote</code>.</li>
+      <li>Choose the first student test group: school or college.</li>
+      <li>Choose a domain name for pocnote.</li>
+      <li>Remove the old Cloudflare Workers (pikko, pocket-notebook, pikko-relay) when ready.</li>
+    </ol>
+  </div>
+
+  <h3>Risks</h3>
+  <table>
+    <tr><th>Risk</th><th>Effect</th><th>Plan</th></tr>
+    <tr><td>Google does not approve Colab</td><td>No Colab</td><td>Computer and Kaggle cover heavy work. Keep Colab marked "coming soon".</td></tr>
+    <tr><td>Kaggle changes its API</td><td>Kaggle runs fail</td><td>Calls follow the official SDK. A test with a real token runs each sprint.</td></tr>
+    <tr><td>Relay free-plan limits</td><td>Links fail at peak</td><td>Watch usage in Cloudflare. A paid Workers plan is the next step.</td></tr>
+    <tr><td>Pairing code leaks</td><td>Someone can run code on that computer</td><td>Device approval in sprint 1. <code>--new</code> makes a new code at once.</td></tr>
+    <tr><td>Phone browser limits</td><td>Big data is slow on the phone</td><td>The app suggests the computer or Kaggle for heavy cells.</td></tr>
+  </table>
+</section>
+
+</body>
+</html>
