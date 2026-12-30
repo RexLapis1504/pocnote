@@ -1,0 +1,462 @@
+#!/usr/bin/env python3
+"""Pikko for your computer.
+
+Run it with any Python 3.8+:    python pikko.py
+It prints a pairing code. Type that code into Pikko (Where code runs > Your computer),
+and Pikko runs your cells here, with your files and your packages.
+
+Only standard Python is needed. Your code runs in a separate Python process in the
+folder ~/Pikko. The link goes out from this computer to the Pikko relay, so it works
+on any network; nothing on this computer listens for connections.
+Press Ctrl+C to stop. Run with --new for a new pairing code.
+"""
+import base64, json, os, platform, queue, random, secrets, signal, socket, ssl, struct, subprocess, sys, threading, time
+import urllib.parse, urllib.request
+
+VERSION = "1.0"
+RELAY = os.environ.get("PIKKO_RELAY", "wss://pikko-relay.ebhanan-sai.workers.dev")
+APP = os.environ.get("PIKKO_APP", "https://pocnote.pages.dev")
+ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+HOME = os.path.expanduser("~")
+CONF_DIR = os.path.join(HOME, ".pikko")
+CONF = os.path.join(CONF_DIR, "agent.json")
+WORKDIR = os.environ.get("PIKKO_DIR", os.path.join(HOME, "Pikko"))
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+# ---------- pairing code, kept so you pair each device only once ----------
+def load_pairing(new=False):
+    try:
+        if not new:
+            with open(CONF) as f:
+                c = json.load(f)
+            if len(c.get("code", "")) == 10 and len(c.get("key", "")) >= 20:
+                return c
+    except Exception:
+        pass
+    c = {"code": "".join(secrets.choice(ALPHABET) for _ in range(10)), "key": secrets.token_urlsafe(24)}
+    os.makedirs(CONF_DIR, exist_ok=True)
+    with open(CONF, "w") as f:
+        json.dump(c, f)
+    try:
+        os.chmod(CONF, 0o600)
+    except Exception:
+        pass
+    return c
+
+
+# ---------- a small WebSocket client (RFC 6455), standard library only ----------
+class WS:
+    def __init__(self, url):
+        u = urllib.parse.urlsplit(url)
+        self.secure = u.scheme == "wss"
+        host, port = u.hostname, u.port or (443 if self.secure else 80)
+        path = u.path + ("?" + u.query if u.query else "")
+        raw = self._connect(host, port)
+        if self.secure:
+            raw = ssl.create_default_context().wrap_socket(raw, server_hostname=host)
+        self.sock = raw
+        key = base64.b64encode(os.urandom(16)).decode()
+        hosthdr = host if (port in (80, 443)) else "%s:%d" % (host, port)
+        req = ("GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+               "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nUser-Agent: pikko-agent/%s\r\n\r\n") % (path, hosthdr, key, VERSION)
+        self.sock.sendall(req.encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = self.sock.recv(1024)
+            if not chunk:
+                raise ConnectionError("the relay closed the connection")
+            head += chunk
+        head, self.buf = head.split(b"\r\n\r\n", 1)
+        status = head.split(b"\r\n", 1)[0].decode(errors="replace")
+        if " 101 " not in status + " ":
+            raise ConnectionError(status)
+        self.lock = threading.Lock()
+
+    @staticmethod
+    def _connect(host, port):
+        proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+        local = host in ("127.0.0.1", "localhost", "::1")
+        if not proxy or local or urllib.request.proxy_bypass(host):
+            return socket.create_connection((host, port), timeout=30)
+        p = urllib.parse.urlsplit(proxy if "://" in proxy else "http://" + proxy)
+        s = socket.create_connection((p.hostname, p.port or 8080), timeout=30)
+        s.sendall(("CONNECT %s:%d HTTP/1.1\r\nHost: %s:%d\r\n\r\n" % (host, port, host, port)).encode())
+        resp = b""
+        while b"\r\n\r\n" not in resp:
+            resp += s.recv(1024)
+        if b" 200" not in resp.split(b"\r\n", 1)[0]:
+            raise ConnectionError("the proxy refused: " + resp.split(b"\r\n", 1)[0].decode(errors="replace"))
+        return s
+
+    def send(self, text, opcode=1):
+        data = text.encode() if isinstance(text, str) else text
+        n = len(data)
+        head = bytes([0x80 | opcode])
+        if n < 126:
+            head += bytes([0x80 | n])
+        elif n < 65536:
+            head += bytes([0x80 | 126]) + struct.pack(">H", n)
+        else:
+            head += bytes([0x80 | 127]) + struct.pack(">Q", n)
+        mask = os.urandom(4)
+        body = bytes(b ^ mask[i % 4] for i, b in enumerate(data)) if n < 4096 else _mask(data, mask)
+        with self.lock:
+            self.sock.sendall(head + mask + body)
+
+    def _read(self, n):
+        while len(self.buf) < n:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise ConnectionError("connection closed")
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def recv(self):
+        """Return the next text message, or None when the connection closes."""
+        parts, kind = [], None
+        while True:
+            b1, b2 = self._read(2)
+            fin, op, n = b1 & 0x80, b1 & 0x0F, b2 & 0x7F
+            if n == 126:
+                n = struct.unpack(">H", self._read(2))[0]
+            elif n == 127:
+                n = struct.unpack(">Q", self._read(8))[0]
+            mask = self._read(4) if b2 & 0x80 else None
+            data = self._read(n)
+            if mask:
+                data = _mask(data, mask)
+            if op == 8:
+                return None
+            if op == 9:
+                self.send(data, 10)
+                continue
+            if op == 10:
+                continue
+            if op in (1, 2):
+                kind, parts = op, [data]
+            elif op == 0:
+                parts.append(data)
+            if fin:
+                return b"".join(parts).decode(errors="replace")
+
+    def close(self):
+        try:
+            self.send(b"", 8)
+        except Exception:
+            pass
+        try:
+            self.sock.close()
+        except Exception:
+            pass
+
+
+def _mask(data, mask):
+    n = len(data)
+    m = (mask * (n // 4 + 1))[:n]
+    return (int.from_bytes(data, "big") ^ int.from_bytes(m, "big")).to_bytes(n, "big")
+
+
+# ---------- the Python that runs your cells (a separate process) ----------
+WORKER = r'''
+import ast, base64, io, json, os, signal, sys, traceback
+_out = sys.stdout
+def _send(o):
+    _out.write(json.dumps(o) + "\n"); _out.flush()
+import time as _time
+class _Stream(io.TextIOBase):
+    # Sends whole lines, or whatever is waiting after 0.2 s, so output arrives in few messages.
+    def __init__(self, name): self.name = name; self.rid = None; self.buf = ""; self.t = 0.0
+    def writable(self): return True
+    def write(self, s):
+        if not s: return 0
+        self.buf += s
+        if "\n" in s or len(self.buf) > 4096 or _time.time() - self.t > 0.2: self.flush()
+        return len(s)
+    def flush(self):
+        if self.buf:
+            _send({"t": "out", "id": self.rid, "kind": "stream", "name": self.name, "text": self.buf}); self.buf = ""
+        self.t = _time.time()
+os.environ.setdefault("MPLBACKEND", "Agg")
+ns = {"__name__": "__main__"}
+so, se = _Stream("stdout"), _Stream("stderr")
+sys.stdout, sys.stderr = so, se
+if hasattr(signal, "SIGBREAK"):
+    signal.signal(signal.SIGBREAK, signal.default_int_handler)
+def _flush():
+    so.flush(); se.flush()
+def _figs(rid):
+    if "matplotlib.pyplot" not in sys.modules: return
+    plt = sys.modules["matplotlib.pyplot"]
+    for n in plt.get_fignums():
+        b = io.BytesIO(); plt.figure(n).savefig(b, format="png", dpi=90, bbox_inches="tight")
+        _send({"t": "out", "id": rid, "kind": "image", "png": base64.b64encode(b.getvalue()).decode()})
+    plt.close("all")
+def _run(rid, code):
+    so.rid = se.rid = rid
+    so.t = se.t = _time.time()
+    try:
+        tree = ast.parse(code, "<cell>", "exec")
+        last = None
+        if tree.body and isinstance(tree.body[-1], ast.Expr):
+            last = ast.Expression(tree.body.pop().value)
+        exec(compile(tree, "<cell>", "exec"), ns)
+        if last is not None:
+            v = eval(compile(last, "<cell>", "eval"), ns)
+            _flush()
+            if v is not None:
+                ns["_"] = v
+                _send({"t": "out", "id": rid, "kind": "result", "text": repr(v)})
+        _flush(); _figs(rid)
+        return True
+    except KeyboardInterrupt:
+        _send({"t": "out", "id": rid, "kind": "error", "text": "Stopped."})
+    except SystemExit:
+        _send({"t": "out", "id": rid, "kind": "error", "text": "The code called exit()."})
+    except BaseException:
+        et, ev, tb = sys.exc_info()
+        while tb is not None and tb.tb_frame.f_code.co_filename != "<cell>":
+            tb = tb.tb_next
+        _send({"t": "out", "id": rid, "kind": "error", "text": "".join(traceback.format_exception(et, ev, tb)).rstrip()})
+    try: _flush(); _figs(rid)
+    except Exception: pass
+    return False
+def _complete(rid, tok):
+    import rlcompleter
+    c = rlcompleter.Completer(ns); seen = []
+    for i in range(200):
+        try: m = c.complete(tok, i)
+        except Exception: break
+        if m is None: break
+        m = m.rstrip("(")
+        if m not in seen: seen.append(m)
+    _send({"t": "complete", "id": rid, "items": [{"name": m.split(".")[-1]} for m in seen]})
+while True:
+    try: line = sys.stdin.readline()
+    except KeyboardInterrupt: continue  # a Stop that came just after a run ended
+    if not line: break
+    try: m = json.loads(line)
+    except Exception: continue
+    try:
+        if m["t"] == "run":
+            ok = _run(m["id"], m["code"])
+            _send({"t": "done", "id": m["id"], "ok": ok})
+        elif m["t"] == "complete":
+            _complete(m["id"], m.get("tok", ""))
+    except KeyboardInterrupt:
+        _send({"t": "done", "id": m.get("id"), "ok": False})
+'''
+
+
+class Kernel:
+    def __init__(self, emit):
+        self.emit = emit
+        self.proc = None
+        self.busy = None
+        self.q = queue.Queue()
+        self.start()
+        threading.Thread(target=self._pump, daemon=True).start()
+
+    def start(self):
+        os.makedirs(WORKDIR, exist_ok=True)
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+        self.proc = subprocess.Popen([sys.executable, "-u", "-c", WORKER], cwd=WORKDIR, env=env, stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                                     creationflags=flags, start_new_session=(os.name != "nt"))
+        p = self.proc
+        threading.Thread(target=self._read, args=(p,), daemon=True).start()
+
+    def _read(self, p):
+        for line in p.stdout:
+            try:
+                m = json.loads(line)
+            except Exception:
+                if self.busy:
+                    self.emit({"t": "out", "id": self.busy, "kind": "stream", "name": "stderr", "text": line})
+                continue
+            if m.get("t") == "done" and m.get("id") == self.busy:
+                self.busy = None
+            self.emit(m)
+        if p is self.proc:  # the Python process ended by itself: start a new one
+            rid, self.busy = self.busy, None
+            if rid:
+                self.emit({"t": "out", "id": rid, "kind": "error", "text": "Python stopped (it crashed or ran out of memory). It restarts for the next run; variables were cleared."})
+                self.emit({"t": "done", "id": rid, "ok": False})
+            self.start()
+
+    def _pump(self):
+        while True:
+            m = self.q.get()
+            while self.busy:
+                time.sleep(0.02)
+            if m["t"] == "run":
+                self.busy = m["id"]
+            try:
+                self.proc.stdin.write(json.dumps(m) + "\n")
+                self.proc.stdin.flush()
+            except Exception:
+                self.busy = None
+                self.emit({"t": "done", "id": m.get("id"), "ok": False})
+
+    def submit(self, m):
+        self.q.put(m)
+
+    def interrupt(self):
+        if not self.busy:
+            return
+        try:
+            if os.name == "nt":
+                self.proc.send_signal(signal.CTRL_BREAK_EVENT)
+            else:
+                os.killpg(self.proc.pid, signal.SIGINT)
+        except Exception:
+            pass
+
+    def restart(self):
+        old = self.proc
+        rid, self.busy = self.busy, None
+        while not self.q.empty():
+            try:
+                self.q.get_nowait()
+            except Exception:
+                break
+        self.start()
+        try:
+            old.kill()
+        except Exception:
+            pass
+        if rid:
+            self.emit({"t": "done", "id": rid, "ok": False})
+
+
+# ---------- optional: your own AI model (PIKKO_LLM, PIKKO_LLM_MODEL, PIKKO_LLM_KEY) ----------
+def ask_llm(body):
+    base = os.environ.get("PIKKO_LLM", "").rstrip("/")
+    if not base:
+        return {"error": "No AI model is set on this computer. Start it with PIKKO_LLM=http://127.0.0.1:8000/v1"}
+    if os.environ.get("PIKKO_LLM_MODEL"):
+        body["model"] = os.environ["PIKKO_LLM_MODEL"]
+    headers = {"Content-Type": "application/json"}
+    if os.environ.get("PIKKO_LLM_KEY"):
+        headers["Authorization"] = "Bearer " + os.environ["PIKKO_LLM_KEY"]
+    req = urllib.request.Request(base + "/chat/completions", data=json.dumps(body).encode(), headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return {"json": json.loads(r.read())}
+    except Exception as e:
+        return {"error": "Your AI model did not answer: %s" % e}
+
+
+def main():
+    new = "--new" in sys.argv
+    pairing = load_pairing(new)
+    code = pairing["code"]
+    nice = code[:5] + "-" + code[5:]
+    url = "%s/link?role=agent&code=%s&key=%s" % (RELAY, code, urllib.parse.quote(pairing["key"]))
+    info = {"t": "hello", "host": socket.gethostname(), "os": platform.system() + " " + platform.release(),
+            "python": platform.python_version(), "dir": WORKDIR, "llm": bool(os.environ.get("PIKKO_LLM")), "version": VERSION}
+
+    say("")
+    say("  Pikko is running on this computer.")
+    say("")
+    say("  Pairing code:  " + nice)
+    say("")
+    say("  In Pikko, open Where code runs > Your computer and type the code,")
+    say("  or open this link on your phone:  %s/#pc=%s" % (APP, code))
+    say("")
+    say("  Your code runs in " + WORKDIR)
+    say("  Keep this window open. Press Ctrl+C to stop.")
+    say("")
+
+    ws_box = {"ws": None}
+    owners = {}  # run or completion id -> the device that asked
+
+    def emit(m):
+        rid = m.get("id")
+        if rid in owners and "to" not in m:
+            m = dict(m, to=owners[rid])
+            if m.get("t") in ("done", "complete"):
+                owners.pop(rid, None)
+        ws = ws_box["ws"]
+        if ws:
+            try:
+                ws.send(json.dumps(m))
+            except Exception:
+                pass
+
+    kernel = Kernel(emit)
+    delay = 1
+    while True:
+        try:
+            ws = WS(url)
+            ws.sock.settimeout(None)
+            ws_box["ws"] = ws
+            delay = 1
+            say("  Connected to the Pikko relay.")
+            emit(info)
+
+            def keepalive(w=ws):
+                while ws_box["ws"] is w:
+                    time.sleep(25)
+                    try:
+                        w.send("ping")
+                    except Exception:
+                        return
+            threading.Thread(target=keepalive, daemon=True).start()
+            while True:
+                text = ws.recv()
+                if text is None:
+                    break
+                if text == "pong":
+                    continue
+                try:
+                    m = json.loads(text)
+                except Exception:
+                    continue
+                t, frm = m.get("t"), m.get("from")
+                if t == "app":
+                    if m.get("on"):
+                        say("  A device connected (%s)." % (m.get("ua") or "Pikko")[:60])
+                        emit(dict(info, to=frm))
+                elif t == "hello":
+                    emit(dict(info, to=frm))
+                elif t == "run":
+                    owners[m["id"]] = frm
+                    kernel.submit({"t": "run", "id": m["id"], "code": m.get("code", "")})
+                elif t == "complete":
+                    owners[m["id"]] = frm
+                    kernel.submit({"t": "complete", "id": m["id"], "tok": m.get("tok", "")})
+                elif t == "interrupt":
+                    kernel.interrupt()
+                elif t == "restart":
+                    kernel.restart()
+                    emit({"t": "restarted"})
+                elif t == "llm":
+                    def answer(m=m, frm=frm):
+                        emit(dict(ask_llm(m.get("body") or {}), t="llm", id=m.get("id"), to=frm))
+                    threading.Thread(target=answer, daemon=True).start()
+        except KeyboardInterrupt:
+            raise
+        except ConnectionError as e:
+            msg = str(e)
+            if "409" in msg:
+                say("  This pairing code belongs to another computer. Run again with --new.")
+                return
+            say("  Lost the link (%s). Trying again in %d s…" % (msg[:80], delay))
+        except Exception as e:
+            say("  Lost the link (%s). Trying again in %d s…" % (str(e)[:80], delay))
+        ws_box["ws"] = None
+        time.sleep(delay + random.random())
+        delay = min(delay * 2, 30)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        say("\n  Pikko stopped.")

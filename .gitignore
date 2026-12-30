@@ -1,0 +1,9 @@
+node_modules/
+.wrangler/
+.dev.vars
+__pycache__/
+*.pyc
+*.jsonl
+workspace/
+_old_companion/
+_to_delete/

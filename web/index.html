@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Pikko</title>
+<meta name="claude:search" content="A minimal phone-first Python notebook. Projects hold notebooks of code and text cells; one cell opens at a time, suggestions are accepted by swiping a bar above the keyboard, and code runs on the phone or your own PC. Plain white or true black with one accent colour. Also known as a mobile Jupyter or Colab-style notebook.">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<style>
+/* VOICE: quiet and exact; labels are verbs or nouns, never slogans.
+   IDEA: a single sheet (white) or slate (true black) where code is the only object; chrome recedes until needed.
+   PICTURE: the notebook itself; one open cell, everything else static text.
+   COLOUR and TYPE: white #fff or black #000, ink, one grey, one accent (user-chosen); Geist + Geist Mono.
+   LAYOUT: 52px top bar; full-width cells with 16px gutters; actions in the thumb zone; dock above the keyboard only while editing. */
+:root{color-scheme:light dark;--accent:#4d8dff;--code:14px;
+  --bg:light-dark(#ffffff,#000000);--raise:light-dark(#f4f4f5,#0f0f10);--raise2:light-dark(#ececee,#18181a);
+  --ink:light-dark(#0a0a0a,#ededed);--soft:light-dark(#6e6e73,#8b8b90);--line:light-dark(#e6e6e8,#1d1d20);
+  --danger:light-dark(#c8261b,#ff6b5e);--ok:light-dark(#18864b,#3ccf7d);--warn:light-dark(#b07600,#f5b400)}
+:root[data-ui=light]{color-scheme:light}:root[data-ui=black]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Geist,system-ui,sans-serif;overflow-x:clip}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:4px;height:calc(52px + env(safe-area-inset-top));padding:env(safe-area-inset-top) 6px 0;background:var(--bg);border-bottom:1px solid var(--line)}
+.top h1{flex:1;margin:0 6px;font-size:17px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.icon{width:44px;height:44px;display:grid;place-items:center;border-radius:10px;color:var(--ink);flex:none}
+.icon svg{width:22px;height:22px}
+.chip{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:999px;background:var(--raise);font-size:14px;font-weight:500;white-space:nowrap;flex:none}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--soft);flex:none}
+.dot[data-s=ready]{background:var(--ok)}.dot[data-s=busy]{background:var(--warn)}.dot[data-s=error]{background:var(--danger)}
+</style>
+<header class="top">
+  <button class="icon" id="back" aria-label="Back" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg><span id="backLabel" class="backlabel"></span></button>
+  <h1 id="title">Projects</h1>
+  <button class="chip" id="runtime" hidden aria-label="Where code runs" title="Where code runs. Click to change."><i class="dot" id="rtDot"></i><span id="rtName">Phone</span><svg class="caret" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  <button class="icon" id="menuBtn" aria-label="More"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>
+</header>
+
+<style>
+main{max-width:760px;margin:0 auto;padding:4px 0 calc(96px + env(safe-area-inset-bottom))}
+body.editing main{padding-bottom:calc(var(--dockh,120px) + 24px)}
+.list{list-style:none;margin:0;padding:0}
+.row{display:flex;align-items:center;gap:12px;width:100%;min-height:64px;padding:10px 6px 10px 16px;text-align:left;border-bottom:1px solid var(--line)}
+.row b{display:block;font-weight:500;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row small{color:var(--soft);font-size:13px}
+.row .grow{flex:1}
+.row .icon{color:var(--soft)}
+.empty{padding:56px 24px;text-align:center;color:var(--soft)}
+.empty b{display:block;color:var(--ink);font-size:18px;font-weight:600;margin-bottom:6px}
+</style>
+<main id="view"></main>
+
+<style>
+.cells{padding:4px 0}
+.cell{position:relative;padding:12px 16px;border-left:2px solid transparent}
+.cell+.cell{border-top:1px solid var(--line)}
+.cell.open{border-left-color:var(--accent);background:var(--raise)}
+.cell.running::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:var(--accent);animation:run .8s ease-in-out infinite alternate}
+@keyframes run{from{opacity:.2}to{opacity:1}}
+.code,.CodeMirror{font:var(--code)/1.55 "Geist Mono",ui-monospace,monospace}
+.code{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;min-height:1.55em}
+.code:empty::before,.md:empty::before{content:attr(data-ph);color:var(--soft);font-family:Geist,sans-serif}
+.md{font-size:16px;line-height:1.6;overflow-wrap:anywhere}
+.md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
+.md h1{font-size:24px;line-height:1.2;margin:2px 0 8px;font-weight:600}.md h2{font-size:19px;margin:10px 0 6px;font-weight:600}.md h3{font-size:16px;font-weight:600}
+.md code{font:.88em "Geist Mono",monospace;background:var(--raise2);padding:1px 5px;border-radius:5px}
+.md pre{background:var(--raise2);padding:10px;border-radius:8px;overflow-x:auto}.md pre code{background:none;padding:0}
+.md a{color:var(--accent)}.md blockquote{margin:0;padding-left:12px;border-left:2px solid var(--line);color:var(--soft)}
+.md ul,.md ol{padding-left:22px}
+.tools{display:flex;align-items:center;gap:8px;margin:-4px 0 8px}
+.seg{display:inline-flex;background:var(--raise2);border-radius:8px;padding:2px}
+.seg button{height:28px;padding:0 10px;border-radius:6px;font-size:13px;color:var(--soft)}
+.seg button[aria-pressed=true]{background:var(--bg);color:var(--ink);font-weight:500}
+.where{flex:1;font-size:13px;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tools .icon{width:36px;height:36px;margin-right:-8px;color:var(--soft)}
+.CodeMirror{height:auto;background:transparent;color:var(--ink)}
+.CodeMirror-lines{padding:0}.CodeMirror pre.CodeMirror-line,.CodeMirror pre.CodeMirror-line-like{padding:0}
+.CodeMirror-gutters{background:transparent;border:0}.CodeMirror-linenumber{color:var(--soft);padding:0 10px 0 0;min-width:16px}
+.CodeMirror-cursor{border-left:2px solid var(--accent)!important}
+.CodeMirror-selected,.CodeMirror-focused .CodeMirror-selected{background:color-mix(in srgb,var(--accent) 28%,transparent)!important}
+.cm-s-pnb .cm-keyword{color:light-dark(#7a3ee0,#c3a6ff)}
+.cm-s-pnb .cm-builtin{color:light-dark(#0f6fb8,#7cc4ff)}
+.cm-s-pnb .cm-def{color:light-dark(#0a7a4b,#6fe0a8)}
+.cm-s-pnb .cm-string,.cm-s-pnb .cm-string-2{color:light-dark(#9a5b00,#ffcf7a)}
+.cm-s-pnb .cm-number{color:light-dark(#b0306a,#ff9cc8)}
+.cm-s-pnb .cm-comment{color:var(--soft);font-style:italic}
+.cm-s-pnb .cm-operator,.cm-s-pnb .cm-variable,.cm-s-pnb .cm-property,.cm-s-pnb .cm-variable-2{color:var(--ink)}
+.cm-s-pnb .CodeMirror-matchingbracket{color:inherit!important;text-decoration:underline;text-decoration-color:var(--accent)}
+.out{margin-top:8px;font:13px/1.5 "Geist Mono",ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.out:empty{display:none}
+.out .err{color:var(--danger)}.out .dim{color:var(--soft)}
+.out .meta{display:block;margin-top:4px;font:12px Geist,sans-serif;color:var(--soft)}
+.out img{max-width:100%;border-radius:8px;display:block;margin:6px 0;background:#fff}
+</style>
+
+<style>
+.actions{position:fixed;left:0;right:0;bottom:0;z-index:4;display:flex;gap:10px;justify-content:flex-end;padding:16px 16px calc(14px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 45%);pointer-events:none}
+.actions>*{pointer-events:auto}
+body.lefty .actions{flex-direction:row-reverse}
+body.editing .actions{display:none}
+.btn{height:48px;padding:0 20px;border-radius:14px;background:var(--raise);font-weight:500;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.btn svg{width:18px;height:18px}
+.btn.primary{background:var(--accent);color:#fff}
+a.btn{text-decoration:none;color:inherit}
+.btn.round{width:48px;padding:0;justify-content:center}
+.dock{position:fixed;left:0;right:0;bottom:0;z-index:6;display:none;background:var(--bg);border-top:1px solid var(--line);padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
+body.editing .dock{display:block}
+.sugrow{display:flex;gap:8px}
+body.lefty .sugrow{flex-direction:row-reverse}
+.bar{flex:1;display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;border-radius:12px;background:var(--raise);touch-action:none;user-select:none;-webkit-user-select:none;transition:transform .12s}
+.bar[data-empty] .ghost{color:var(--soft);font:14px Geist,sans-serif}
+.tier{font-size:11px;font-weight:600;padding:2px 7px;border-radius:6px;background:var(--raise2);color:var(--soft);white-space:nowrap}
+.tier.ai{background:var(--accent);color:#fff}
+.bartext{flex:1;font-size:13px;color:var(--soft);white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.cm-ghost{color:var(--soft);opacity:.7;white-space:pre-wrap;cursor:pointer}
+.CodeMirror-dialog{background:var(--raise);color:var(--ink);border-color:var(--line)!important}.CodeMirror-dialog input{color:inherit;font-family:"Geist Mono",monospace}
+.keys-list{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;margin:0;font-size:14px}.keys-list dt{white-space:nowrap}.keys-list dd{margin:0;color:var(--soft)}
+kbd{font:12px "Geist Mono",monospace;padding:2px 6px;border-radius:6px;background:var(--raise2);border:1px solid var(--line)}
+/* computer: no swipe strip; Run stays in reach; header lines up with the notebook column */
+body.dev-computer .dock{display:none!important}
+body.dev-computer.touching.editing .dock{display:block!important}
+body.dev-computer.touching.editing .actions{display:none}
+.backlabel{display:none;font-size:15px;font-weight:500;max-width:22vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (min-width:600px){#back{width:auto;padding:0 10px 0 4px;gap:2px;display:flex;align-items:center}#back[hidden]{display:none}.backlabel{display:block}}
+body.dev-computer.editing .actions{display:flex}
+body.dev-computer.editing main{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+@media (min-width:820px){.top{padding-left:calc(50% - 386px);padding-right:calc(50% - 386px)}}
+.count{font-size:12px;color:var(--soft)}
+.runkey{height:40px;padding:0 14px 0 12px;border-radius:12px;background:var(--accent);color:#fff;display:flex;align-items:center;gap:6px;font-weight:500;flex:none}
+.runkey svg{width:14px;height:14px}
+.hints{display:flex;justify-content:space-between;gap:4px;font-size:11px;color:var(--soft);padding:4px 4px 0}
+body.nohints .hints{display:none}
+.keys{display:flex;gap:6px;overflow-x:auto;margin-top:6px;scrollbar-width:none}
+.keys::-webkit-scrollbar{display:none}
+.keys:empty{display:none}
+body:not(.kb) .keys{display:none}
+.keys button{flex:none;min-width:42px;height:40px;padding:0 10px;border-radius:10px;background:var(--raise);font:500 16px "Geist Mono",monospace}
+</style>
+<nav class="actions" id="actions"></nav>
+<div class="dock" id="dock">
+  <div class="sugrow">
+    <div class="bar" id="bar" role="button" tabindex="-1" aria-label="Suggestion. Swipe right to accept, up for one word, left for the next, down to ask AI, hold for all." data-empty>
+      <span class="tier" id="tier" hidden>Instant</span><span class="bartext" id="barText">Swipe ↓ to ask AI</span><span class="chips" id="chips" hidden></span><span class="count" id="count"></span>
+    </div>
+    <button class="runkey" id="runKey" aria-label="Run cell" title="Run cell"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M3 1.5v13l11-6.5z"/></svg><span>Run</span></button>
+  </div>
+  <div class="keys" id="keys"></div>
+</div>
+
+<style>
+.pop{position:fixed;z-index:9;min-width:210px;max-width:calc(100vw - 24px);max-height:70dvh;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:6px;box-shadow:0 12px 40px rgb(0 0 0/.3)}
+.pop[hidden],.sheet[hidden],.toast[hidden]{display:none}
+.pop button{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:0 12px;border-radius:10px;text-align:left;font-size:15px}
+.pop button:active{background:var(--raise)}
+.pop .danger{color:var(--danger)}
+.pop hr{border:0;border-top:1px solid var(--line);margin:4px 6px}
+.pop .on::after{content:"✓";margin-left:auto;color:var(--accent)}
+.pop .alt{font-family:"Geist Mono",monospace;white-space:pre-wrap;padding:8px 12px}
+.pop .label{font-size:12px;color:var(--soft);padding:6px 12px 2px}
+.sheet{position:fixed;inset:0;z-index:10;background:rgb(0 0 0/.55);display:flex;align-items:flex-end;justify-content:center}
+.panel{background:var(--bg);width:100%;max-width:640px;max-height:90dvh;overflow:auto;border-radius:20px 20px 0 0;padding:8px 16px calc(20px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+.grab{width:36px;height:4px;border-radius:2px;background:var(--line);margin:4px auto 12px}
+.panel h2{font-size:20px;font-weight:600;margin:0 0 4px}
+.panel h3{font-size:13px;font-weight:500;color:var(--soft);margin:22px 0 6px}
+.panel p{margin:0 0 8px;color:var(--soft);font-size:14px}
+.field{display:block;margin:10px 0}
+.field span{display:block;font-size:13px;color:var(--soft);margin-bottom:4px}
+.field input{width:100%;height:46px;padding:0 12px;font-size:16px;border-radius:10px;border:1px solid var(--line);background:var(--raise)}
+.opt{display:flex;align-items:center;gap:12px;width:100%;padding:12px;border-radius:12px;border:1px solid var(--line);margin:8px 0;text-align:left}
+.opt[aria-checked=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.opt[aria-disabled=true]{opacity:.45;cursor:default}
+.opt b{display:block;font-weight:500}.opt small{display:block;color:var(--soft);font-size:13px}
+.opt .grow{flex:1}
+.opt .state{font-size:12px;color:var(--soft);white-space:nowrap;display:flex;align-items:center;gap:6px}
+.ins{position:relative;height:10px;display:flex;justify-content:center;align-items:center;gap:8px;opacity:0;transition:opacity .12s}
+.ins button{display:none;align-items:center;gap:4px;height:30px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--bg);font-size:13px;font-weight:500;color:var(--soft)}.ins button svg{width:14px;height:14px}
+.ins.show,.ins.end{height:auto;padding:8px 0;opacity:1}.ins.show button,.ins.end button{display:inline-flex}
+.ins.end{padding:14px 0 4px}
+body.dev-computer .ins:hover{height:auto;padding:6px 0;opacity:1}body.dev-computer .ins:hover button{display:inline-flex}
+.ins button:hover{color:var(--ink);border-color:var(--accent)}
+.aibtn{display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 10px;border-radius:999px;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent);font-size:13px;font-weight:600;flex:none}.aibtn svg{width:13px;height:13px}
+#panel textarea{width:100%;box-sizing:border-box;margin-top:6px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--raise);color:var(--ink);font:15px Geist,sans-serif;resize:vertical}
+.aiacts{flex-wrap:wrap}.aicode{max-height:40dvh;overflow:auto;padding:12px;border-radius:12px;background:var(--raise);margin-top:12px}.aimd{margin-top:12px}
+#aiOut .err{color:#ff6b6b}#aiOut .dim,.aistate{color:var(--soft);font-size:13px}.aistate[data-ok="0"]{color:#ff6b6b}
+.chips{flex:1;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}.chips button{flex:none;height:30px;padding:0 12px;border-radius:8px;background:var(--raise2);font:14px "Geist Mono",monospace}
+.chip .caret{width:12px;height:12px;margin-left:2px;opacity:.7}
+.adv{margin-top:18px}.adv summary{color:var(--soft)}
+.pcbox .err{color:#ff6b6b;font-size:13px;margin-top:10px}.pcbox .how{font-size:14px;margin-top:10px}.pcbox .how a{color:var(--accent)}.pcbox .dim{color:var(--soft);font-size:13px;margin-top:10px}
+.phonebox{display:flex;gap:14px;align-items:center;margin-top:12px;padding:12px;border-radius:12px;background:var(--raise)}.phonebox p{margin:0;font-size:13px}#qr{flex:none;background:#fff;padding:8px;border-radius:8px;line-height:0}
+.howto{margin-top:10px;font-size:14px}.howto summary{cursor:pointer;color:var(--accent);font-weight:500}.howto ol{margin:8px 0 0;padding-left:20px;color:var(--soft)}.howto li{margin:4px 0}
+.pcbox{padding:2px 12px 12px;margin-top:-4px;border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px}
+.set{display:flex;align-items:center;gap:12px;min-height:50px;border-bottom:1px solid var(--line)}
+.set>span:first-child{flex:1}
+.switch{width:46px;height:28px;border-radius:14px;background:var(--raise2);position:relative;flex:none}
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgb(0 0 0/.3);transition:left .15s}
+.switch[aria-checked=true]{background:var(--accent)}.switch[aria-checked=true]::after{left:21px}
+.swatches{display:flex;gap:10px}
+.swatches button{width:28px;height:28px;border-radius:50%;box-shadow:0 0 0 2px var(--bg),0 0 0 2px transparent}
+.swatches button[aria-checked=true]{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--ink)}
+input[type=range]{flex:1;accent-color:var(--accent)}
+.keypick{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 8px}
+.keypick button{min-width:40px;height:36px;padding:0 8px;border-radius:8px;border:1px solid var(--line);font:500 15px "Geist Mono",monospace;color:var(--soft)}
+.keypick button[aria-checked=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.prow{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.steps{list-style:none;counter-reset:st;margin:12px 0 4px;padding:0;display:grid;gap:16px}
+.steps>li{counter-increment:st;position:relative;padding-left:34px;font-size:14px}
+.steps>li::before{content:counter(st);position:absolute;left:0;top:-1px;width:22px;height:22px;border-radius:50%;background:var(--raise2);display:grid;place-items:center;font-size:12px;font-weight:600}
+.steps>li>b{display:block;font-weight:500;margin-bottom:6px}.steps small,.pcbox small.dim{display:block;color:var(--soft);font-size:13px;margin-top:6px}.steps small a{color:var(--accent)}
+.steps code,.pcbox p code{font:12.5px "Geist Mono",monospace;background:var(--raise);padding:1px 5px;border-radius:5px}
+.cmd{display:flex;gap:8px;align-items:center;padding:8px 8px 8px 12px;border-radius:10px;background:var(--raise);border:1px solid var(--line)}
+.cmd code{flex:1;font:12.5px/1.45 "Geist Mono",monospace!important;background:none!important;padding:0!important;word-break:break-all;user-select:all;-webkit-user-select:all}
+.pair{display:flex;gap:8px}.pair input{flex:1;height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--raise);font:500 17px "Geist Mono",monospace;letter-spacing:.06em}
+.pair input[type=password]{font:15px Geist,sans-serif;letter-spacing:0}
+.btn.sm{height:32px;padding:0 12px;font-size:13px}
+.conn{display:flex;flex-direction:column;gap:2px;padding:12px 0 4px}.conn b{font-weight:500}.conn b::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok);margin-right:8px;vertical-align:1px}.conn span{color:var(--soft);font-size:13px}
+.note{font-size:13px;margin-top:10px!important}.note[data-s=error]{color:var(--danger)!important}.note[data-s=ready]{color:var(--ok)!important}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--soft);white-space:nowrap}
+.stepper{display:inline-flex;align-items:center;gap:4px}.stepper button{width:40px;height:34px;border-radius:8px;background:var(--raise);font-weight:500}.stepper b{min-width:28px;text-align:center;font-weight:500}
+.setrow{border-bottom:1px solid var(--line)}.setrow>summary{display:flex;align-items:center;gap:12px;min-height:50px;cursor:pointer;list-style:none}.setrow>summary::-webkit-details-marker{display:none}
+.setrow>summary span{flex:1}.setrow>summary em{font-style:normal;color:var(--soft);font-size:14px}.setrow>summary::after{content:"";width:8px;height:8px;border-right:1.5px solid var(--soft);border-bottom:1.5px solid var(--soft);transform:rotate(45deg);margin:0 4px 4px;transition:transform .15s}
+.setrow[open]>summary::after{transform:rotate(-135deg);margin-bottom:-4px}.setrow[open]{padding-bottom:12px}.setrow .set:last-of-type{border-bottom:0}
+/* computer: sheets are a side panel, short questions a small dialog */
+body.dev-computer .sheet{justify-content:flex-end;align-items:stretch;background:rgb(0 0 0/.28)}
+body.dev-computer .panel{max-width:440px;max-height:none;height:100dvh;border-radius:0;border-top:0;border-left:1px solid var(--line);padding:22px 24px 28px}
+body.dev-computer .grab{display:none}
+body.dev-computer .sheet.small{justify-content:center;align-items:center}
+body.dev-computer .sheet.small .panel{height:auto;max-width:420px;border-radius:16px;border:1px solid var(--line)}
+@media (prefers-reduced-motion:no-preference){.panel{animation:rise .2s ease-out}body.dev-computer .panel{animation:slide .2s ease-out}body.dev-computer .sheet.small .panel{animation:none}}
+@keyframes rise{from{transform:translateY(24px);opacity:.6}}@keyframes slide{from{transform:translateX(24px);opacity:.6}}
+.toast{position:fixed;left:16px;right:16px;bottom:calc(var(--dockh,0px) + 84px);z-index:11;max-width:560px;margin:0 auto;background:var(--ink);color:var(--bg);padding:12px 14px;border-radius:12px;font-size:14px}
+</style>
+<div class="pop" id="pop" hidden></div>
+<div class="sheet" id="sheet" hidden><div class="panel" id="panel" role="dialog" aria-modal="true"></div></div>
+<div class="toast" id="toast" role="status" hidden></div>
+<input type="file" id="fileIn" accept=".ipynb,application/json" hidden>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/runmode/runmode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/comment/comment.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/closebrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
