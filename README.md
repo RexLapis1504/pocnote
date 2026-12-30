@@ -30,7 +30,7 @@ Live: https://pocnote.pages.dev
 - **Your computer:** run one command, type the code it shows into Pikko. Pair once; the code is kept.
 
   ```
-  python -c "import urllib.request as u;exec(u.urlopen('https://pocnote.pages.dev/pikko.py').read())"
+  python -c "import urllib.request as u;exec(u.urlopen(u.Request('https://pocnote.pages.dev/pikko.py',None,{'User-Agent':'pikko'})).read())"
   ```
 
   Only standard Python 3.8+ is needed. Code runs in a separate Python process in `~/Pikko`, with your packages. The link goes out to the relay, so it works on any network and nothing on the computer listens for connections. Options: `--new` for a new pairing code; `PIKKO_LLM`, `PIKKO_LLM_MODEL`, `PIKKO_LLM_KEY` to use your own AI model (for example vLLM) from Pikko.

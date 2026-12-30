@@ -537,7 +537,8 @@ import { firstToken } from './suggest.js';
   const normCode = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const CODE_OK = /^[A-HJ-NP-Z2-9]{10}$/;
   const niceCode = (c) => `${c.slice(0, 5)}-${c.slice(5)}`;
-  const AGENT_CMD = `python -c "import urllib.request as u;exec(u.urlopen('${location.origin}/pikko.py').read())"`;
+  // Cloudflare refuses Python's default user agent, so the command names its own.
+  const AGENT_CMD = `python -c "import urllib.request as u;exec(u.urlopen(u.Request('${location.origin}/pikko.py',None,{'User-Agent':'pikko'})).read())"`;
   const relayDown = () => new Error('Cannot reach the Pikko relay. Check your internet connection.');
 
   // ----- your computer -----
