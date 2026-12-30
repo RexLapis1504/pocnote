@@ -1,0 +1,78 @@
+# Builds pocnote for every platform on each push. Download the results from the run's "Artifacts".
+name: build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: app/package-lock.json }
+      - run: npm ci
+        working-directory: app
+      - run: npm run typecheck && npm run lint && npm run web:build
+        working-directory: app
+      - uses: actions/upload-artifact@v4
+        with: { name: pocnote-web, path: app/dist }
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: app/package-lock.json }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - run: npm ci && npx expo prebuild --platform android --no-install
+        working-directory: app
+      - run: ./gradlew assembleRelease --no-daemon
+        working-directory: app/android
+      - uses: actions/upload-artifact@v4
+        with: { name: pocnote-android-apk, path: app/android/app/build/outputs/apk/release/*.apk }
+
+  ios-simulator:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: app/package-lock.json }
+      - run: npm ci && npx expo prebuild --platform ios
+        working-directory: app
+      - run: |
+          xcodebuild -workspace ios/pocnote.xcworkspace -scheme pocnote -configuration Release -sdk iphonesimulator \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO | tail -20
+          cd build/Build/Products/Release-iphonesimulator && zip -qr ../../../../pocnote-ios-simulator.zip pocnote.app
+        working-directory: app
+      - uses: actions/upload-artifact@v4
+        with: { name: pocnote-ios-simulator, path: app/pocnote-ios-simulator.zip }
+
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: app/package-lock.json }
+      - uses: dtolnay/rust-toolchain@stable
+      - if: matrix.os == 'ubuntu-22.04'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - run: npm ci
+        working-directory: app
+      - run: npm ci && npx tauri build
+        working-directory: desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pocnote-desktop-${{ matrix.os }}
+          path: |
+            desktop/src-tauri/target/release/bundle/**/*.msi
+            desktop/src-tauri/target/release/bundle/**/*.exe
+            desktop/src-tauri/target/release/bundle/**/*.dmg
+            desktop/src-tauri/target/release/bundle/**/*.AppImage
+            desktop/src-tauri/target/release/bundle/**/*.deb

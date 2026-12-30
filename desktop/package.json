@@ -1,0 +1,14 @@
+{
+  "name": "pocnote-desktop",
+  "private": true,
+  "description": "pocnote for Windows, macOS and Linux: a Tauri shell around the app's web build (../app/dist).",
+  "scripts": {
+    "web": "cd ../app && npm run web:build",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "icons": "tauri icon ../app/assets/images/icon.png"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}

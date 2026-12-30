@@ -20,6 +20,7 @@ function allowedOrigin(origin, env) {
   if (!origin) return false;
   const list = (env.APP_ORIGINS || 'https://pocnote.pages.dev').split(',').map((s) => s.trim());
   if (list.includes(origin)) return true;
+  if (origin === 'tauri://localhost' || origin === 'http://tauri.localhost' || origin === 'https://tauri.localhost') return true; // the desktop app
   try {
     const u = new URL(origin);
     if (u.hostname.endsWith('.pocnote.pages.dev') && u.protocol === 'https:') return true; // preview builds
