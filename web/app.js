@@ -632,8 +632,10 @@ import { firstToken } from './suggest.js';
     const auth = kaggleAuth(); if (!auth) throw new Error('Connect Kaggle first: Where code runs > Kaggle.');
     let r; try { r = await fetch(`${RELAY}/kaggle/${call}`, { method: 'POST', headers: { Authorization: auth, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); } catch { throw relayDown(); }
     const j = await r.json().catch(() => ({}));
-    if (r.status === 401 || r.status === 403) throw new Error('Kaggle did not accept this token. Create a new token in your Kaggle settings and connect again.');
-    if (!r.ok || (j.code && j.code >= 400)) throw new Error(`Kaggle: ${j.message || j.error || `error ${r.status}`}`);
+    const e = j.error && typeof j.error === 'object' ? j.error : j; // Kaggle answers {"error": {"code", "message", "status"}}
+    const bad = r.status === 401 || r.status === 403 || (call.endsWith('/IntrospectToken') && (r.status === 400 || r.status === 404));
+    if (bad) throw new Error('Kaggle did not accept this token. Create a new token in your Kaggle settings and connect again.');
+    if (!r.ok || (e.code && e.code >= 400)) throw new Error(`Kaggle: ${e.message || (typeof j.error === 'string' ? j.error : '') || `error ${r.status}`}`);
     return j;
   }
   async function kaggleConnect(token) {

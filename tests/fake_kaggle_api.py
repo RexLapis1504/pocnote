@@ -37,8 +37,10 @@ class H(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         call = self.path.replace("/v1/", "", 1)
         calls.append({"call": call, "auth": self.headers.get("Authorization", "")[:12]})
-        if self.headers.get("Authorization") != "Bearer " + TOKEN:
-            return self.send(401, {"code": 401, "message": "Unauthenticated"})
+        if self.headers.get("Authorization") != "Bearer " + TOKEN:  # what api.kaggle.com answers a bad token
+            if call.endswith("IntrospectToken"):
+                return self.send(404, {"error": {"code": 404, "message": "Not found", "status": "NOT_FOUND"}})
+            return self.send(403, {"error": {"code": 403, "message": "Permission 'users.get' was denied", "status": "PERMISSION_DENIED"}})
         if call == "security.OAuthService/IntrospectToken":
             return self.send(200, {"active": body.get("token") == TOKEN, "username": USER})
         if call == "kernels.KernelsApiService/SaveKernel":
