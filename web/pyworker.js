@@ -135,7 +135,46 @@ def __pnb_export(names, limit):
     return {'vals': vals, 'defs': defs, 'stay': stay}
 def __pnb_defsrc(names):
     return [__pnb_defs[n] for n in names if n in __pnb_defs]
+
+# pocnote.map: run a function over many items on every CPU core of every machine in the workspace
+import types as _pty2, json as _pjs, math as _pmath
+class _PnRes(list):
+    def __await__(self):
+        if False: yield
+        return self
+async def _pn_map(fn, items, parts=None):
+    import js
+    name = getattr(fn, '__name__', '')
+    if not name or name == '<lambda>' or name not in __pnb_defs:
+        raise ValueError('pocnote.map needs a function defined with def in a cell (not a lambda), so it can be sent to other machines.')
+    items = list(items)
+    slots = int(js.pnbSlots())
+    if not items: return _PnRes()
+    if slots <= 0:
+        print('pocnote.map: no machines are connected, so this runs here, one item at a time.')
+        return _PnRes(fn(x) for x in items)
+    n = max(1, min(len(items), int(parts or max(16, slots * 4))))
+    size = _pmath.ceil(len(items) / n)
+    chunks = [_p64.b64encode(_ppk.dumps(items[i:i + size], protocol=4)).decode() for i in range(0, len(items), size)]
+    r = (await js.pnbMap(name, _pjs.dumps(list(dict.fromkeys(__pnb_defs.values()))), _pjs.dumps(chunks))).to_py()
+    if not r.get('ok'): raise RuntimeError(r.get('error') or 'The cluster run stopped.')
+    out = _PnRes()
+    for b in r['vals']: out.extend(_ppk.loads(_p64.b64decode(b)))
+    return out
+_pn = _pty2.ModuleType('pocnote'); _pn.map = _pn_map
+_pn.__doc__ = "pocnote helpers: await pocnote.map(fn, items) runs fn over items on every CPU core of your machines."
+_psys.modules['pocnote'] = _pn
 `;
+
+// the app runs the cluster scheduler; this worker waits for its answer
+let slotsNow = 0;
+const mapWaits = new Map();
+self.pnbSlots = () => slotsNow;
+self.pnbMap = (fn, defs, chunks) => new Promise((resolve) => {
+  const id = 'm' + Math.random().toString(36).slice(2);
+  mapWaits.set(id, resolve);
+  post({ type: 'map', id, run: current, fn, defs: JSON.parse(defs), chunks: JSON.parse(chunks) });
+});
 
 async function importVars(vals, defs, check) {
   const ok = [], failed = [];
@@ -193,8 +232,8 @@ async function run(id, code) {
       errorCallback: (m) => post({ type: 'note', id, text: m }),
     });
     pkgMs = performance.now() - p0;
-    const result = await py.runPythonAsync(code);
     try { py.globals.get('__pnb_record')(code); } catch { /* recording is best effort */ }
+    const result = await py.runPythonAsync(code);
     if (result !== undefined && result !== null) {
       let text;
       if (py.ffi && result instanceof py.ffi.PyProxy) {
@@ -236,6 +275,8 @@ self.onmessage = (e) => {
     post({ type: 'reply', id: msg.id, res });
     return;
   }
+  if (msg.type === 'slots') { slotsNow = msg.n || 0; return; }
+  if (msg.type === 'mapres') { const f = mapWaits.get(msg.id); if (f) { mapWaits.delete(msg.id); f(msg.res); } return; }
   if (msg.type === 'import') {
     if (!py) { post({ type: 'reply', id: msg.id, res: { ok: [], failed: Object.keys(msg.vals || {}) } }); return; }
     importVars(msg.vals, msg.defs, msg.check).then((res) => post({ type: 'reply', id: msg.id, res }));

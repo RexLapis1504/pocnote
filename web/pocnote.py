@@ -15,7 +15,7 @@ Press Ctrl+C to stop. Run with --new for a new pairing code.
 import base64, json, os, platform, queue, random, secrets, signal, socket, ssl, struct, subprocess, sys, threading, time
 import urllib.parse, urllib.request
 
-VERSION = "1.1"
+VERSION = "1.2"
 RELAY = os.environ.get("POCNOTE_RELAY", "wss://pocnote-relay.ebhanan-sai.workers.dev")
 APP = os.environ.get("POCNOTE_APP", "https://pocnote.pages.dev")
 ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -218,6 +218,49 @@ def _figs(rid):
         b = io.BytesIO(); plt.figure(n).savefig(b, format="png", dpi=90, bbox_inches="tight")
         _send({"t": "out", "id": rid, "kind": "image", "png": base64.b64encode(b.getvalue()).decode()})
     plt.close("all")
+_defs = {}
+def _record(code):
+    # remember top-level imports, functions and classes as source, so pocnote.map can send them to other machines
+    try: tree = ast.parse(code)
+    except SyntaxError: return
+    for st in tree.body:
+        src = ast.get_source_segment(code, st)
+        if not src: continue
+        if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if st.decorator_list:
+                src = "\n".join("@" + ast.get_source_segment(code, d) for d in st.decorator_list) + "\n" + src
+            _defs[st.name] = src
+        elif isinstance(st, (ast.Import, ast.ImportFrom)):
+            for a in st.names: _defs[(a.asname or a.name).split(".")[0]] = src
+class _Res(list):
+    # a list you can also `await`, so the same cell works in the browser and on a machine
+    def __await__(self):
+        if False: yield
+        return self
+def _pn_map(fn, items, parts=None):
+    """Run fn on every item, spread over every CPU core of every machine in your pocnote workspace."""
+    import math, pickle, uuid
+    name = getattr(fn, "__name__", "")
+    if not name or name == "<lambda>" or name not in _defs:
+        raise ValueError("pocnote.map needs a function defined with def in a cell (not a lambda), so it can be sent to other machines.")
+    items = list(items)
+    if not items: return _Res([])
+    n = max(1, min(len(items), int(parts or 64)))
+    size = math.ceil(len(items) / n)
+    chunks = [base64.b64encode(pickle.dumps(items[i:i + size], protocol=4)).decode() for i in range(0, len(items), size)]
+    mid = "m" + uuid.uuid4().hex[:12]
+    _flush()
+    _send({"t": "map", "id": mid, "fn": name, "defs": list(dict.fromkeys(_defs.values())), "chunks": chunks})
+    line = sys.stdin.readline()  # the app answers here when every part is done
+    r = json.loads(line or "{}")
+    if not r.get("ok"): raise RuntimeError(r.get("error") or "The cluster run stopped.")
+    out = _Res()
+    for b in r["vals"]: out.extend(pickle.loads(base64.b64decode(b)))
+    return out
+import types as _types
+_pn = _types.ModuleType("pocnote"); _pn.map = _pn_map
+_pn.__doc__ = "pocnote helpers: map(fn, items) runs fn over items on all your machines' CPU cores."
+sys.modules["pocnote"] = _pn
 def _run(rid, code):
     so.rid = se.rid = rid
     so.t = se.t = _time.time()
@@ -226,6 +269,7 @@ def _run(rid, code):
         last = None
         if tree.body and isinstance(tree.body[-1], ast.Expr):
             last = ast.Expression(tree.body.pop().value)
+        _record(code)
         exec(compile(tree, "<cell>", "exec"), ns)
         if last is not None:
             v = eval(compile(last, "<cell>", "eval"), ns)
@@ -262,7 +306,7 @@ def _put(rid, blob, defs):
     import pickle
     errs = []
     for src in defs or []:
-        try: exec(compile(src, "<moved>", "exec"), ns)
+        try: exec(compile(src, "<moved>", "exec"), ns); _record(src)
         except BaseException as e: errs.append("%s: %s" % (type(e).__name__, e))
     for k, b in (blob or {}).items():
         try: ns[k] = pickle.loads(base64.b64decode(b))
@@ -303,14 +347,114 @@ while True:
 '''
 
 
+TASK_WORKER = r'''
+import base64, json, os, pickle, sys, traceback
+os.environ.setdefault("MPLBACKEND", "Agg")
+out = os.fdopen(os.dup(1), "w", encoding="utf-8")
+sys.stdout = sys.stderr = open(os.devnull, "w")  # prints inside tasks must not break the protocol
+ns = {"__name__": "__main__"}
+seen = set()
+while True:
+    line = sys.stdin.readline()
+    if not line: break
+    try: m = json.loads(line)
+    except Exception: continue
+    try:
+        for src in m.get("defs") or []:
+            if src in seen: continue
+            seen.add(src)
+            try: exec(compile(src, "<pocnote>", "exec"), ns)
+            except BaseException: pass  # a module this machine lacks; it only matters if the function uses it
+        fn = ns[m["fn"]]
+        items = pickle.loads(base64.b64decode(m["items"]))
+        res = [fn(x) for x in items]
+        out.write(json.dumps({"id": m["id"], "ok": True, "res": base64.b64encode(pickle.dumps(res, protocol=4)).decode()}) + "\n")
+    except BaseException:
+        out.write(json.dumps({"id": m["id"], "ok": False, "err": traceback.format_exc(limit=6)}) + "\n")
+    out.flush()
+'''
+
+
+class Pool:
+    """One Python process per CPU core, for pocnote.map parts. Started on first use."""
+    def __init__(self, size):
+        self.size = max(1, size)
+        self.procs, self.free, self.waiting, self.cbs = [], queue.Queue(), queue.Queue(), {}
+        self.lock = threading.Lock()
+        self.started = False
+
+    def _start(self):
+        os.makedirs(WORKDIR, exist_ok=True)
+        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+        for _ in range(self.size):
+            p = subprocess.Popen([sys.executable, "-u", "-c", TASK_WORKER], cwd=WORKDIR, env=env, stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
+            self.procs.append(p)
+            threading.Thread(target=self._read, args=(p,), daemon=True).start()
+            self.free.put(p)
+        threading.Thread(target=self._feed, daemon=True).start()
+        self.started = True
+
+    def submit(self, m, cb):
+        with self.lock:
+            if not self.started:
+                self._start()
+        self.waiting.put((m, cb))
+
+    def _feed(self):
+        while True:
+            m, cb = self.waiting.get()
+            p = self.free.get()
+            if p.poll() is not None:  # a worker died (out of memory, for example): replace it
+                p = self._replace(p)
+            self.cbs[(id(p), m["id"])] = cb
+            p.current = m["id"]
+            try:
+                p.stdin.write(json.dumps(m) + "\n"); p.stdin.flush()
+            except Exception:
+                self.cbs.pop((id(p), m["id"]), None)
+                cb({"ok": False, "err": "A worker on this machine stopped."})
+                self.free.put(self._replace(p))
+
+    def _replace(self, p):
+        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+        q = subprocess.Popen([sys.executable, "-u", "-c", TASK_WORKER], cwd=WORKDIR, env=env, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
+        self.procs = [x for x in self.procs if x is not p] + [q]
+        threading.Thread(target=self._read, args=(q,), daemon=True).start()
+        return q
+
+    def _read(self, p):
+        for line in p.stdout:
+            try: r = json.loads(line)
+            except Exception: continue
+            cb = self.cbs.pop((id(p), r.get("id")), None)
+            self.free.put(p)
+            if cb: cb(r)
+        rid = getattr(p, "current", None)  # the process ended mid-task
+        cb = self.cbs.pop((id(p), rid), None)
+        if cb:
+            cb({"ok": False, "err": "A worker on this machine ran out of memory or crashed.", "lost": True})
+            self.free.put(p)
+
+
 class Kernel:
     def __init__(self, emit):
         self.emit = emit
         self.proc = None
         self.busy = None
         self.q = queue.Queue()
+        self.wlock = threading.Lock()
         self.start()
         threading.Thread(target=self._pump, daemon=True).start()
+
+    def reply(self, m):
+        # the answer to pocnote.map goes straight to the waiting cell, not through the queue
+        with self.wlock:
+            try:
+                self.proc.stdin.write(json.dumps(m) + "\n"); self.proc.stdin.flush()
+            except Exception:
+                pass
 
     def start(self):
         os.makedirs(WORKDIR, exist_ok=True)
@@ -348,8 +492,9 @@ class Kernel:
             if m["t"] == "run":
                 self.busy = m["id"]
             try:
-                self.proc.stdin.write(json.dumps(m) + "\n")
-                self.proc.stdin.flush()
+                with self.wlock:
+                    self.proc.stdin.write(json.dumps(m) + "\n")
+                    self.proc.stdin.flush()
             except Exception:
                 self.busy = None
                 self.emit({"t": "done", "id": m.get("id"), "ok": False})
@@ -465,6 +610,9 @@ def main():
     info = {"t": "hello", "host": name, "os": platform.system() + " " + platform.release(),
             "python": platform.python_version(), "dir": WORKDIR, "llm": bool(os.environ.get("POCNOTE_LLM")), "version": VERSION}
     info.update(machine_info())
+    slots = int(os.environ.get("POCNOTE_SLOTS") or info["cpus"])
+    info["slots"] = slots
+    pool = Pool(slots)
     gpu = ", ".join(g["name"] for g in info["gpus"]) or "no GPU found"
 
     say("")
@@ -487,6 +635,10 @@ def main():
     owners = {}  # run or completion id -> the device that asked
 
     def emit(m):
+        if m.get("t") == "map" and "to" not in m:  # a cell here asked for the cluster: ask the app that ran it
+            frm = owners.get(kernel.busy)
+            if frm:
+                m = dict(m, to=frm)
         rid = m.get("id")
         if rid in owners and "to" not in m:
             m = dict(m, to=owners[rid])
@@ -541,6 +693,12 @@ def main():
                 elif t == "complete":
                     owners[m["id"]] = frm
                     kernel.submit({"t": "complete", "id": m["id"], "tok": m.get("tok", "")})
+                elif t == "task":  # one part of a pocnote.map, for this machine's worker pool
+                    def done(r, m=m, frm=frm):
+                        emit({"t": "taskdone", "id": m.get("id"), "ok": bool(r.get("ok")), "res": r.get("res"), "err": r.get("err"), "lost": r.get("lost"), "to": frm})
+                    pool.submit({"id": m.get("id"), "fn": m.get("fn"), "defs": m.get("defs"), "items": m.get("items")}, done)
+                elif t == "mapres":
+                    kernel.reply(m)
                 elif t in ("put", "take"):
                     owners[m["id"]] = frm
                     kernel.submit({k: m.get(k) for k in ("t", "id", "vals", "defs", "names", "limit")})

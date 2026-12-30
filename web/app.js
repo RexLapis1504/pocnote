@@ -1,4 +1,6 @@
 import { firstToken } from './suggest.js';
+import { makeGit } from './git.js';
+import { makeFun } from './fun.js';
 
 {
   // ---------- small helpers ----------
@@ -33,6 +35,10 @@ import { firstToken } from './suggest.js';
     play: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M3 1.5v13l11-6.5z"/></svg>',
     spark: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1l1.6 4.4L14 7l-4.4 1.6L8 13l-1.6-4.4L2 7l4.4-1.6z"/></svg>',
     dots: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
+    branch: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10M18 9c0 5-6 4-12 8"/></svg>',
+    up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
+    down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg>',
+    back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
   };
 
   // ---------- preferences (Customise) ----------
@@ -40,12 +46,13 @@ import { firstToken } from './suggest.js';
   const DEFAULT_KEYS = ['⇥', '(', ')', ':', '=', '"', '[', ']', '.', ',', '#', '←', '→', '↶'];
   const ACCENTS = [['Blue', '#4d8dff'], ['Violet', '#8b6cff'], ['Green', '#1fae6b'], ['Amber', '#d99a00'], ['Rose', '#ff4f7b']];
   const DEFAULTS = { ui: 'system', accent: '#4d8dff', code: 14, lineNumbers: false, wrap: true, keys: DEFAULT_KEYS,
-    keymap: 'default', complete: true, closeBrackets: true, aiVia: 'builtin', aiLocal: '', aiLocalReady: '', aiUrl: '', aiModel: '', aiKey: '', hints: true, haptics: true, hand: 'right', ai: true, logging: false, pcCode: '', kaggleToken: '', kaggleUser: '' };
+    keymap: 'default', complete: true, closeBrackets: true, aiVia: 'builtin', aiLocal: '', aiLocalReady: '', aiUrl: '', aiModel: '', aiKey: '', hints: true, haptics: true, hand: 'right', ai: true, corgi: false, kitty: false, crab: false, power: 'off', logging: false, pcCode: '', kaggleToken: '', kaggleUser: '' };
   const oldSettings = store.get('pnb.settings', {});
   const prefs = Object.assign({}, DEFAULTS, { logging: !!oldSettings.logging }, store.get('pnb.prefs', {}));
   delete prefs.companion; delete prefs.pair; // the old PC companion is gone
   if (!prefs.aiMigrated) { prefs.aiMigrated = 1; if (prefs.aiVia === 'pc' && !prefs.aiUrl) prefs.aiVia = 'builtin'; } // the built-in model is the new default
   const stats = Object.assign({ accepted: 0, tokens: 0, rejected: 0, aiAsked: 0, aiAccepted: 0, chars: 0 }, store.get('pnb.stats', {}));
+  const fun = makeFun(prefs);
   const savePrefs = () => { store.set('pnb.prefs', prefs); applyPrefs(); };
   const saveStats = () => { store.set('pnb.stats', stats); applyPrefs(); };
   const buzz = () => { if (prefs.haptics) try { navigator.vibrate && navigator.vibrate(8); } catch { /* none */ } };
@@ -162,9 +169,9 @@ import { firstToken } from './suggest.js';
   $('sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('sheet').hidden && !$('sheet').classList.contains('small')) { e.preventDefault(); closeSheet(); } });
 
-  function ask(title, value = '', okLabel = 'Save') {
+  function ask(title, value = '', okLabel = 'Save', label = 'Name') {
     return new Promise((resolve) => {
-      openSheet(`<h2>${esc(title)}</h2><label class="field"><span>Name</span><input id="dlgIn" value="${esc(value)}" autocomplete="off"></label>
+      openSheet(`<h2>${esc(title)}</h2><label class="field"><span>${esc(label)}</span><input id="dlgIn" value="${esc(value)}" autocomplete="off"></label>
         <div class="prow"><button class="btn primary" id="dlgOk">${esc(okLabel)}</button><button class="btn" id="dlgNo">Cancel</button></div>`, (p) => {
         const inp = p.querySelector('#dlgIn'); inp.focus(); inp.select();
         const done = (v) => { closeSheet(); resolve(v); };
@@ -189,12 +196,14 @@ import { firstToken } from './suggest.js';
     let m;
     if ((m = h.match(/^n-([a-z0-9]+)-([a-z0-9]+)$/)) && findNotebook(findProject(m[1]), m[2])) return { view: 'notebook', pid: m[1], nid: m[2] };
     if ((m = h.match(/^p-([a-z0-9]+)$/)) && findProject(m[1])) return { view: 'project', pid: m[1] };
+    if (h === 'repos') return { view: 'repos' };
+    if ((m = h.match(/^repo\/([\w.-]+)\/([\w.-]+)(?:@(.+))?$/))) return { view: 'repo', owner: m[1], name: m[2], branch: m[3] ? decodeURIComponent(m[3]) : '' };
     return { view: 'home' };
   }
   const go = (hash) => { if (location.hash.slice(1) === hash) render(); else location.hash = hash; };
   window.addEventListener('hashchange', () => { if (takeConnectLink()) { render(); return; } commitEditor(); openId = pendingOpen; pendingOpen = null; render(); });
   $('back').addEventListener('click', () => {
-    if (route.view === 'notebook') go(`p-${route.pid}`); else go('');
+    if (route.view === 'notebook') go(`p-${route.pid}`); else if (route.view === 'repo') go('repos'); else go('');
   });
 
   function setTop({ title, back, runtime }) {
@@ -208,14 +217,22 @@ import { firstToken } from './suggest.js';
   }
 
   function render() {
-    route = parseHash(); document.body.classList.remove('home');
+    route = parseHash(); document.body.classList.remove('home', 'wide');
     setEditing(false);
     if (route.view === 'home') renderHome();
+    else if (route.view === 'repos') git.renderRepos();
+    else if (route.view === 'repo') git.renderRepo(route);
     else if (route.view === 'project') renderProject();
     else renderNotebook();
   }
 
   // ---------- home: projects ----------
+  // the three places in pocnote: notebooks, GitHub repos, and the machines that run code
+  const homeTabs = (on) => `<nav class="htabs" aria-label="Sections"><button data-tab="notebooks" aria-current="${on === 'notebooks'}">Notebooks</button><button data-tab="repos" aria-current="${on === 'repos'}">Repos</button><button data-tab="machines">Machines${onlineMachines().length ? ` <i class="hcount">${onlineMachines().length}</i>` : ''}</button></nav>`;
+  document.addEventListener('click', (e) => {
+    const t = e.target.closest('.htabs [data-tab]'); if (!t) return;
+    if (t.dataset.tab === 'notebooks') go(''); else if (t.dataset.tab === 'repos') go('repos'); else openCompute();
+  });
   const preview = (nb) => { const c = nb.cells.find((k) => k.type === 'code' && k.src.trim()); return c ? c.src.split('\n').slice(0, 3).join('\n') : ''; };
   const nbCard = (p, n, showProject) => `<div class="card"><button class="grow" data-nb="${p.id}-${n.id}"${showProject ? '' : ` data-open="${n.id}"`}><span class="ctitle">${esc(n.name)}</span>
       <small>${showProject ? `${esc(p.name)} · ` : ''}${plural(n.cells.length, 'cell')} · ${ago(n.updated)}</small>
@@ -226,7 +243,7 @@ import { firstToken } from './suggest.js';
     setTop({ title: 'pocnote' }); document.body.classList.add('home');
     const ps = [...data.projects].sort((a, b) => b.updated - a.updated);
     const recent = ps.flatMap((p) => p.notebooks.map((n) => [p, n])).sort((a, b) => b[1].updated - a[1].updated).slice(0, 4);
-    $('view').innerHTML = `${recent.length ? `<h2 class="sec">Recent notebooks</h2><div class="cards">${recent.map(([p, n]) => nbCard(p, n, true)).join('')}</div>` : ''}
+    $('view').innerHTML = `${homeTabs('notebooks')}${recent.length ? `<h2 class="sec">Recent notebooks</h2><div class="cards">${recent.map(([p, n]) => nbCard(p, n, true)).join('')}</div>` : ''}
       <h2 class="sec">Projects</h2>
       ${ps.length ? `<ul class="list plist">${ps.map((p) => `<li><div class="row"><span class="pico" aria-hidden="true">${esc(p.name.trim().charAt(0).toUpperCase() || '·')}</span><button class="grow" data-open="${p.id}" style="text-align:left"><b>${esc(p.name)}</b><small>${plural(p.notebooks.length, 'notebook')} · edited ${ago(p.updated)}</small></button><button class="icon" data-more="${p.id}" aria-label="Project options">${ICON.dots}</button></div></li>`).join('')}</ul>`
         : '<div class="empty"><b>No projects yet</b>A project keeps related notebooks together.</div>'}`;
@@ -283,7 +300,8 @@ import { firstToken } from './suggest.js';
     showPop(anchor, [
       { label: 'Rename', act: async () => { const n = await ask('Rename notebook', nb.name); if (n) { nb.name = n; touch(p, nb); render(); } } },
       { label: 'Duplicate', act: () => { const c = JSON.parse(JSON.stringify(nb)); c.id = uid(); c.name += ' copy'; c.cells.forEach((x) => { x.id = uid(); }); p.notebooks.push(c); touch(p, c); render(); } },
-      { label: 'Export .ipynb', act: () => exportNotebook(nb) }, { sep: true },
+      { label: 'Export .ipynb', act: () => exportNotebook(nb) },
+      ...(nb.repo ? [{ label: 'Save to repo', act: () => saveToRepo(nb) }] : []), { sep: true },
       { label: 'Delete notebook', danger: true, act: async () => {
         if (await confirmDlg('Delete notebook?', `"${nb.name}" will be removed from this ${DEVICE === 'computer' ? 'browser' : DEVICE}.`, 'Delete')) {
           p.notebooks.splice(p.notebooks.indexOf(nb), 1); touch(p); if (route.view === 'notebook') go(`p-${p.id}`); else render();
@@ -323,6 +341,36 @@ import { firstToken } from './suggest.js';
     } catch { toast('That file is not a notebook this app can read (.ipynb with code or text cells).'); }
   });
 
+  // ---------- Git: GitHub repos inside pocnote ----------
+  function openAsNotebook(link, text) {
+    const pname = `${link.owner}/${link.name}`;
+    let p = data.projects.find((x) => x.name === pname);
+    if (!p) { p = { id: uid(), name: pname, updated: Date.now(), notebooks: [] }; data.projects.push(p); }
+    let cells;
+    if (/\.ipynb$/i.test(link.path)) {
+      try { const j = JSON.parse(text); const src = (v) => (Array.isArray(v) ? v.join('') : String(v || '')); cells = (j.cells || []).filter((c) => c.cell_type === 'code' || c.cell_type === 'markdown').map((c) => cellOf(c.cell_type === 'code' ? 'code' : 'text', src(c.source))); } catch { cells = null; }
+      if (!cells || !cells.length) { toast('That notebook file could not be read.'); return; }
+    } else cells = [cellOf('code', text)];
+    let nb = p.notebooks.find((n) => n.repo && n.repo.path === link.path && n.repo.branch === link.branch);
+    if (nb) nb.cells = cells; else { nb = { id: uid(), name: link.path.split('/').pop(), runtime: 'auto', updated: Date.now(), cells, repo: link }; p.notebooks.push(nb); }
+    touch(p, nb); go(`n-${p.id}-${nb.id}`); toast('Opened as a notebook. Use ⋯ > Save to repo to send your edits back.', 5000);
+  }
+  function notebookToFile(nb) {
+    if (/\.ipynb$/i.test(nb.repo.path)) {
+      return JSON.stringify({ nbformat: 4, nbformat_minor: 5, metadata: { kernelspec: { name: 'python3', display_name: 'Python 3', language: 'python' } },
+        cells: nb.cells.map((c) => (c.type === 'code' ? { cell_type: 'code', metadata: {}, execution_count: null, outputs: [], source: c.src } : { cell_type: 'markdown', metadata: {}, source: c.src })) }, null, 1);
+    }
+    return nb.cells.map((c) => (c.type === 'code' ? c.src : c.src.split('\n').map((l) => `# ${l}`).join('\n'))).join('\n\n') + '\n';
+  }
+  async function saveToRepo(nb) {
+    commitEditor();
+    if (!prefs.ghToken) { toast('Connect GitHub under Repos first.'); return; }
+    await git.saveFromNotebook(nb.repo, notebookToFile(nb));
+    toast(`Saved to ${nb.repo.path} in your changes. Push it from the repo.`, 5000);
+    go(`repo/${nb.repo.owner}/${nb.repo.name}@${nb.repo.branch}`);
+  }
+  const git = makeGit({ tabs: (on) => homeTabs(on), $, esc, toast, ask, confirmDlg, setTop, actions, go, store, prefs, savePrefs, showPop, loadScript, ICON, DEVICE, fmtAgo: ago, openAsNotebook });
+
   // ---------- notebook ----------
   function renderNotebook() {
     const { p, nb } = cur();
@@ -336,6 +384,7 @@ import { firstToken } from './suggest.js';
     $('menuBtn').onclick = (e) => showPop(e.currentTarget, [
       { label: 'Run all', act: runAll }, { label: 'Clear outputs', act: () => { nb.cells.forEach((c) => outputs.delete(c.id)); paintCells(); } },
       { label: 'Where code runs', act: openCompute }, { sep: true },
+      ...(nb.repo ? [{ label: `Save to repo (${nb.repo.path})`, act: () => saveToRepo(nb) }, { label: 'Open the repo', act: () => go(`repo/${nb.repo.owner}/${nb.repo.name}@${nb.repo.branch}`) }, { sep: true }] : []),
       { label: 'Rename notebook', act: async () => { const n = await ask('Rename notebook', nb.name); if (n) { nb.name = n; touch(p, nb); $('title').textContent = n; } } },
       { label: 'Export .ipynb', act: () => exportNotebook(nb) }, { label: 'Customise', act: openCustomise },
       ...(DEVICE === 'phone' ? [] : [{ label: 'Keyboard shortcuts', act: openShortcuts }]),
@@ -428,7 +477,7 @@ import { firstToken } from './suggest.js';
       keyMap: prefs.keymap === 'vim' && CodeMirror.Vim ? 'vim' : 'default', extraKeys: editorKeys(),
       autoCloseBrackets: prefs.closeBrackets && c.type === 'code' ? '()[]{}\'\'""' : false,
     });
-    watchFocus(ed);
+    watchFocus(ed); fun.attach(ed);
     if (prefs.keymap === 'vim' && !CodeMirror.Vim) loadVim().then(() => { if (ed) ed.setOption('keyMap', 'vim'); }).catch((err) => toast(friendly(err), 6000));
     ed.on('change', (cm, ch) => {
       c.src = ed.getValue(); touch(cur().p, cur().nb); aiSug = null;
@@ -527,7 +576,7 @@ import { firstToken } from './suggest.js';
       else if (where === 'kaggle') ok = await runKaggle(c, out, show);
       else if (where === 'phone') {
         await phoneWait(show);
-        const r = await runPhone(c.src, out); ok = r.ok; extra.pkgMs = Math.round(r.pkgMs || 0);
+        const r = await runPhone(c.src, out, show); ok = r.ok; extra.pkgMs = Math.round(r.pkgMs || 0);
       } else ok = await runAuto(c, out, show, extra, where === 'pc' ? 'pc' : null);
     } catch (err) { show(''); out({ kind: 'error', text: friendly(err) }); }
     const ms = performance.now() - t0;
@@ -537,6 +586,42 @@ import { firstToken } from './suggest.js';
     const cel = document.querySelector(`.cell[data-id="${c.id}"]`); if (cel) { cel.classList.remove('running'); cel.classList.toggle('failed', !ok); const n = cel.querySelector('.gut .n'); if (n) n.textContent = o.n; paintOut(outEl(c.id), c.id); }
     logRun({ target: extra.where || where, ok, ms: Math.round(ms), pkgMs: extra.pkgMs, why: extra.why, codeChars: c.src.length, codeLines: c.src.split('\n').length, outChars });
     return ok;
+  }
+
+  // ---------- the pool: pocnote.map spreads parts over every CPU core of every online machine ----------
+  const slotsOf = (m) => Math.max(1, m.slots || m.cpus || 1);
+  const poolCores = () => onlineMachines().reduce((a, m) => a + slotsOf(m), 0);
+  const machineShow = new Map(); // machine id -> the progress line of the cell running there
+  function syncSlots() { try { if (worker) worker.postMessage({ type: 'slots', n: poolCores() }); } catch { /* worker restarting */ } }
+  async function clusterRun({ fn, defs, chunks }, show) {
+    const n = chunks.length; const vals = new Array(n); const tries = new Array(n).fill(0);
+    const pending = chunks.map((_, i) => i); const busy = new Map();
+    let done = 0; let fail = null; let over = false; const t0 = performance.now();
+    const status = () => { if (over) return; const ms = onlineMachines(); show(`Pool: ${done} of ${n} parts done · ${ms.length} machine${ms.length === 1 ? '' : 's'}, ${poolCores()} cores · ${fmtMs(performance.now() - t0)}`); };
+    await new Promise((resolve) => {
+      const inFlight = () => [...busy.values()].reduce((a, b) => a + b, 0);
+      const pump = () => {
+        if (fail || done === n) { if (!inFlight() || fail) resolve(); return; }
+        const ms = onlineMachines();
+        if (!ms.length && !inFlight()) { fail = 'No machines are online to run the parts.'; resolve(); return; }
+        for (const m of ms.sort((a, b) => slotsOf(b) - slotsOf(a))) {
+          while ((busy.get(m.aid) || 0) < slotsOf(m) && pending.length) {
+            const i = pending.shift(); busy.set(m.aid, (busy.get(m.aid) || 0) + 1);
+            pcCall({ t: 'task', fn, defs, items: chunks[i] }, m.aid, 7 * 24 * 3600e3).then((r) => {
+              busy.set(m.aid, busy.get(m.aid) - 1);
+              if (r && r.ok) { vals[i] = r.res; done++; }
+              else if (r && r.err && !r.lost) fail = `A part failed on ${m.host}:\n${r.err}`;
+              else if (++tries[i] > 3) fail = 'A part kept failing because its machine went offline.';
+              else pending.push(i); // its machine went away: another one runs it
+              status(); pump();
+            });
+          }
+        }
+      };
+      status(); pump();
+    });
+    over = true; show('');
+    return fail ? { ok: false, error: fail } : { ok: true, vals };
   }
 
   async function phoneWait(show) {
@@ -604,6 +689,7 @@ import { firstToken } from './suggest.js';
     }
     if (force) { const m = bestOf(ms); return m ? { kind: 'pc', aid: m.aid, why: '' } : { kind: 'none', why: 'no machine is online' }; }
     const h = pl.hist.get(c.id);
+    if (/\bpocnote\.map\b/.test(c.src)) return { kind: 'phone', why: '' };
     if (h && h.where === 'phone' && h.ms > 15000 && ms.length) return { kind: 'pc', aid: bestOf(ms).aid, why: `took ${fmtMs(h.ms)} here last time` };
     return { kind: 'phone', why: '' };
   }
@@ -650,13 +736,13 @@ import { firstToken } from './suggest.js';
     if (pl.sync) { show('Bringing variables back…'); await pl.sync; show(''); }
     const a = await analyze(c.src); a.code = c.src;
     const note = (t) => out({ kind: 'note', text: t });
-    if (a.ok === false) { await phoneWait(show); extra.where = 'phone'; const r = await runPhone(c.src, out); return r.ok; } // a syntax error: show it from Python
+    if (a.ok === false) { await phoneWait(show); extra.where = 'phone'; const r = await runPhone(c.src, out, show); return r.ok; } // a syntax error: show it from Python
     let d = decide(c, a, pl, force);
     if (d.kind === 'none') throw new Error(`This cell can't run here: ${d.why}. Add a machine under Where code runs (a GPU machine for GPU work), and Auto will send it there.`);
     if (d.kind === 'phone') {
       await phoneWait(show);
       const items = []; const tee = (o) => { items.push(o); out(o); };
-      const t0 = performance.now(); const r = await runPhone(c.src, tee);
+      const t0 = performance.now(); const r = await runPhone(c.src, tee, show);
       pl.hist.set(c.id, { where: 'phone', ms: performance.now() - t0 });
       extra.pkgMs = Math.round(r.pkgMs || 0); extra.where = 'phone';
       if (r.ok) { noteRun(pl, a, 'phone'); return true; }
@@ -678,9 +764,9 @@ import { firstToken } from './suggest.js';
     show(`Sending to ${m.host}…`);
     await moveTo(m.aid, a, pl, note);
     show('');
-    runningOn.set(c.id, m.aid);
+    runningOn.set(c.id, m.aid); machineShow.set(m.aid, show);
     const t0 = performance.now(); const ok = await runPc(c.src, out, m.aid);
-    runningOn.delete(c.id); pl.hist.set(c.id, { where: m.aid, ms: performance.now() - t0 });
+    runningOn.delete(c.id); machineShow.delete(m.aid); pl.hist.set(c.id, { where: m.aid, ms: performance.now() - t0 });
     if (ok) { // the cell is done; its variables come back in the background, and the next cell waits for them
       noteRun(pl, a, m.aid);
       const sync = bringBack(m.aid, a, pl).catch(() => { /* they stay on the machine */ }).finally(() => { if (pl.sync === sync) pl.sync = null; });
@@ -740,7 +826,7 @@ import { firstToken } from './suggest.js';
     failPending('Disconnected.'); setPc('off', 'No machines yet');
   }
   function machineGone(aid) {
-    const m = pc.machines.get(aid); if (m) m.online = false; paintAiAvail();
+    const m = pc.machines.get(aid); if (m) m.online = false; paintAiAvail(); syncSlots();
     failPending(`${m && m.host ? m.host : 'A machine'} went offline during the run.`, aid);
     pc.online = onlineMachines().length > 0;
     if (pc.online) setPc('ready', machinesNote()); else setPc('error', OFFLINE);
@@ -758,7 +844,7 @@ import { firstToken } from './suggest.js';
       if (m.on) { const old = pc.machines.get(aid) || { aid }; old.online = true; pc.machines.set(aid, old); }
       else machineGone(aid);
     } else if (m.t === 'hello') {
-      pc.machines.set(aid, { ...m, aid, online: true }); pc.online = true; setPc('ready', machinesNote()); paintAiAvail();
+      pc.machines.set(aid, { ...m, aid, online: true }); pc.online = true; setPc('ready', machinesNote()); paintAiAvail(); syncSlots();
       pc.waiters.splice(0).forEach((w) => w(true));
       paintCompute();
     } else if (m.t === 'out' && h && h.out) {
@@ -767,7 +853,11 @@ import { firstToken } from './suggest.js';
       else if (m.kind === 'result') h.out({ kind: 'result', text: m.text });
       else if (m.kind === 'error') h.out({ kind: 'error', text: stripAnsi(m.text) });
     } else if (m.t === 'done' && h) { pc.pending.delete(m.id); h.finish(!!m.ok); }
-    else if ((m.t === 'complete' || m.t === 'llm' || m.t === 'put' || m.t === 'take') && h) { pc.pending.delete(m.id); h.finish(m); }
+    else if ((m.t === 'complete' || m.t === 'llm' || m.t === 'put' || m.t === 'take' || m.t === 'taskdone') && h) { pc.pending.delete(m.id); h.finish(m); }
+    else if (m.t === 'map') { // a cell running on a machine called pocnote.map
+      const show = machineShow.get(aid) || (() => {});
+      clusterRun(m, show).then((r) => pcSend({ t: 'mapres', id: m.id, ...r }, null, aid));
+    }
     else if (m.t === 'error') {
       if (h) { pc.pending.delete(m.id); h.out && h.out({ kind: 'error', text: m.text }); h.finish(false); }
       if (/offline/i.test(m.text || '')) { if (m.aid) machineGone(m.aid); else { pc.online = false; setPc('error', OFFLINE); } }
@@ -1031,10 +1121,11 @@ def __pikko_figs():
     try { worker = new Worker('pyworker.js'); } catch (err) { phoneState = 'error'; phoneInfo = String(err); paintRuntime(); return; }
     worker.onmessage = (e) => {
       const m = e.data; const run = phoneRuns.get(m.id);
-      if (m.type === 'ready') { phoneReady = true; phoneState = 'ready'; phoneInfo = `Python ${m.python} (Pyodide ${m.version}), running in this browser`; paintRuntime(); }
+      if (m.type === 'ready') { syncSlots(); phoneReady = true; phoneState = 'ready'; phoneInfo = `Python ${m.python} (Pyodide ${m.version}), running in this browser`; paintRuntime(); }
       else if (m.type === 'failed') { phoneState = 'error'; phoneInfo = `Could not load: ${m.text}`; paintRuntime(); }
       else if (m.type === 'completions') { const f = compWaits.get(m.id); if (f) f(m.items.map(([name, kind]) => ({ name, kind }))); }
       else if (m.type === 'reply') { const f = workerWaits.get(m.id); if (f) { workerWaits.delete(m.id); f(m.res); } }
+      else if (m.type === 'map') { const r0 = phoneRuns.get(m.run); clusterRun(m, (r0 && r0.show) || (() => {})).then((res) => worker.postMessage({ type: 'mapres', id: m.id, res })); }
       else if (!run) return;
       else if (m.type === 'stream') run.out({ kind: 'stream', name: m.name, text: m.text });
       else if (m.type === 'result') run.out({ kind: 'result', text: m.text });
@@ -1043,8 +1134,8 @@ def __pikko_figs():
       else if (m.type === 'done') { phoneRuns.delete(m.id); run.resolve(m); }
     };
   }
-  const runPhone = (code, out) => new Promise((resolve) => {
-    const id = uid(); phoneRuns.set(id, { out, resolve }); worker.postMessage({ type: 'run', id, code });
+  const runPhone = (code, out, show) => new Promise((resolve) => {
+    const id = uid(); phoneRuns.set(id, { out, resolve, show }); worker.postMessage({ type: 'run', id, code });
   });
 
   // ---------- runtime chip + compute sheet ----------
@@ -1071,7 +1162,14 @@ def __pikko_figs():
     if (!prefs.pcCode) { prefs.pcCode = rnd(10, WS_CHARS); prefs.wsKey = rnd(32, KEY_CHARS); savePrefs(); setTimeout(pcOpen, 0); } // every app gets a workspace, so the join command is ready
     const ms = [...pc.machines.values()].filter((m) => m.host);
     const legacy = !!prefs.pcCode && !prefs.wsKey;
-    const machinesHtml = `<div class="mlist">
+    const on = onlineMachines();
+    const ram = on.reduce((a, m) => a + (m.ram || 0), 0); const gpuN = on.reduce((a, m) => a + ((m.gpus || []).length), 0);
+    const poolHtml = on.length ? `<div class="pool"><div class="pstats"><span><b>${on.length}</b> machine${on.length === 1 ? '' : 's'}</span><span><b>${poolCores()}</b> CPU cores</span><span><b>${GB(ram) || '?'}</b> memory</span><span><b>${gpuN}</b> GPU${gpuN === 1 ? '' : 's'}</span></div>
+      <details class="howto"><summary>Use every core at once</summary>
+        <pre class="code cm-s-pnb" id="poolEx"></pre>
+        <p class="dim">pocnote.map splits the items into parts and runs them on every CPU core of every machine here, then returns the results in order. Each machine holds only its own parts, so the pool's memory adds up. If a machine goes offline, its parts run again on another.</p>
+      </details></div>` : '';
+    const machinesHtml = `${poolHtml}<div class="mlist">
         <div class="mrow"><span class="grow"><b>${esc(LOCAL[1])}</b><small>${esc(phoneInfo || 'Python in the browser')}. Runs first, works offline.</small></span>${pill(phoneState)}</div>
         ${ms.map((m) => `<div class="mrow"><span class="grow"><b>${esc(m.host)}</b><small>${esc(machineLine(m))}</small></span>${pill(m.online ? 'ready' : 'error', m.online ? 'Online' : 'Offline')}</div>`).join('')}
       </div>
@@ -1079,7 +1177,9 @@ def __pikko_figs():
         ${legacy ? `<p>This notebook is linked with a pairing code, which holds one machine. <button class="btn sm" id="cNewWs">Make a workspace for many machines</button></p>` : `
         <p>Run this on the machine, in any terminal. It joins your workspace by itself: nothing to type back here. It works on your PC, a lab server, or a rented GPU machine (RunPod, Nebius, Lambda, Vast and others).</p>
         <div class="cmd"><code id="cCmd">${esc(prefs.wsKey ? joinCmd() : '')}</code><button class="btn sm" id="cCopyCmd">Copy</button></div>
-        <small>Needs Python 3.8 or newer. On Windows, if <code>python</code> is not found, use <code>py</code>. Keep this command private: it lets a machine join your workspace.</small>`}
+        <small>Needs Python 3.8 or newer. On Windows, if <code>python</code> is not found, use <code>py</code>. Keep this command private: it lets a machine join your workspace.</small>
+        <p><b>For a computer lab:</b> download a starter file, put it on each PC (or a shared drive) and double-click it. Every PC joins this workspace.</p>
+        <div class="prow"><button class="btn sm" id="cLabWin">Windows file (.cmd)</button><button class="btn sm" id="cLabNix">Mac and Linux file (.sh)</button></div>`}
         <details class="howto"><summary>Have a pairing code instead?</summary>
           <div class="pair"><input id="cCode" value="${esc(legacy ? niceCode(prefs.pcCode) : '')}" placeholder="ABCDE-FGHJK" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Pairing code"><button class="btn primary" id="cPair">Connect</button></div></details>
         ${prefs.pcCode ? `<div class="prow"><button class="btn" id="cPcRestart">Restart Python on machines</button><button class="btn" id="cPcForget">${legacy ? 'Forget this computer' : 'Leave this workspace'}</button></div>` : ''}
@@ -1143,6 +1243,11 @@ def __pikko_figs():
     q('#cPair')?.addEventListener('click', pair);
     q('#cCode')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') pair(); });
     q('#cCopyCmd')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(joinCmd()); toast('Copied. Paste it into a terminal on the machine. It shows up here when it joins.'); } catch { toast('The browser blocked copying. Select the command and copy it.'); } });
+    const ex = q('#poolEx'); if (ex) CodeMirror.runMode('import pocnote\n\ndef work(x):\n    return sum(i * i for i in range(x))\n\nresults = await pocnote.map(work, range(10_000))', 'python', ex);
+    const saveFile = (name, text) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); };
+    const inner = () => `-c "import urllib.request as u;exec(u.urlopen(u.Request('${location.origin}/pocnote.py',None,{'User-Agent':'pocnote'})).read())" ${prefs.pcCode}.${prefs.wsKey}`;
+    q('#cLabWin')?.addEventListener('click', () => { saveFile('pocnote-lab.cmd', `@echo off\r\ntitle pocnote\r\nset PY=python\r\nwhere python >nul 2>nul || set PY=py\r\n%PY% ${inner()}\r\npause\r\n`); toast('Saved pocnote-lab.cmd. Double-click it on each lab PC.'); });
+    q('#cLabNix')?.addEventListener('click', () => { saveFile('pocnote-lab.sh', `#!/bin/sh\n# Run with: sh pocnote-lab.sh\nPY=$(command -v python3 || command -v python)\nexec "$PY" ${inner()}\n`); toast('Saved pocnote-lab.sh. Run it with: sh pocnote-lab.sh'); });
     q('#cNewWs')?.addEventListener('click', () => { newWorkspace(); paintCompute(); toast('Workspace made. Run the new command on each machine, including the one you had.', 6000); });
     q('#cPcForget')?.addEventListener('click', () => { pcForget(); paintCompute(); });
     q('#cPcRestart')?.addEventListener('click', () => { const on = onlineMachines(); if (!on.length) { toast(OFFLINE, 5000); return; } on.forEach((m) => pcSend({ t: 'restart' }, null, m.aid)); places.clear(); toast('Python on your machines restarted. Their variables were cleared.'); });
@@ -1189,6 +1294,11 @@ def __pikko_figs():
       <div class="set"><span>Code size</span><span class="stepper"><button id="kSmaller" aria-label="Smaller code">A−</button><b id="kSizeV">${prefs.code}</b><button id="kBigger" aria-label="Bigger code">A+</button></span></div>
       ${isTouch ? '' : `<div class="set"><span>Keys</span>${seg('keymap', [['default', 'Standard'], ['vim', 'Vim']])}</div>`}
       ${sw('complete', 'Suggest names as I type')}
+      <details class="setrow"><summary><span>Fun</span><em>${[prefs.corgi && 'Corgi', prefs.kitty && 'Kitty', prefs.crab && 'Crab', prefs.power !== 'off' && prefs.power && 'Power'].filter(Boolean).join(', ') || 'Off'}</em></summary>
+        ${sw('corgi', 'Corgi mode')}${sw('kitty', 'Kitty mode')}${sw('crab', 'Crab mode')}
+        <div class="set"><span>Power level</span>${seg('power', [['off', 'Off'], ['sparks', 'Sparks'], ['shake', 'Sparks + shake']])}</div>
+        <small class="dim">Animals walk along the top bar now and then. Power level reacts as you type, with a combo counter.</small>
+      </details>
       <details class="setrow"${prefs.ai && !aiReady() && prefs.aiVia === 'direct' && prefs.aiUrl ? ' open' : ''}><summary><span>AI</span><em>${esc(aiWord)}</em></summary><div id="aiSet">${aiSetupHtml()}</div></details>
       <details class="setrow"><summary><span>More</span><em></em></summary>
         <div class="set"><span>Accent</span><span class="swatches">${ACCENTS.map(([n, c]) => `<button data-accent="${c}" aria-label="${n}" aria-checked="${prefs.accent === c}" style="background:${c}"></button>`).join('')}</span></div>
@@ -1203,7 +1313,7 @@ def __pikko_figs():
     host.onclick = (e) => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.k) { prefs[b.dataset.k] = b.dataset.v; }
-      else if (b.dataset.sw) { prefs[b.dataset.sw] = !prefs[b.dataset.sw]; }
+      else if (b.dataset.sw) { prefs[b.dataset.sw] = !prefs[b.dataset.sw]; if (['corgi', 'kitty', 'crab'].includes(b.dataset.sw)) { fun.apply(); if (prefs[b.dataset.sw]) setTimeout(() => fun.walk(b.dataset.sw), 300); } }
       else if (b.dataset.accent) { prefs.accent = b.dataset.accent; }
       else if (b.dataset.key) {
         const k = b.dataset.key; prefs.keys = prefs.keys.includes(k) ? prefs.keys.filter((x) => x !== k) : ALL_KEYS.filter((x) => x === k || prefs.keys.includes(x));
@@ -1519,75 +1629,72 @@ def __pikko_figs():
   function next() { if (aiSug) { aiSug = null; stats.rejected++; saveStats(); paint(); } }
   // ---------- AI: one place to talk to a model, through your computer or directly ----------
   const AI_SETUP_HINT = 'Set up AI in Customise > AI: a model on your computer, or any OpenAI-compatible AI service.';
-  // The built-in model runs on this device (WebGPU). Chosen from current open-weight models that run in a
-  // browser, by published coding scores and download size (see docs/AI-MODELS.md).
+  // The built-in model runs on this device's CPU (wllama: llama.cpp in WebAssembly). No GPU is needed or used.
+  // Chosen by published coding scores, download size and a CPU speed test (see docs/AI-MODELS.md).
   const AI_MODELS = [
-    { key: 'gemma-4-e2b', name: 'Gemma 4 E2B', by: 'Google', gb: 3.4, id: 'onnx-community/gemma-4-E2B-it-ONNX', cls: 'Gemma4ForConditionalGeneration', dtype: 'q4f16', fam: 'gemma',
-      note: 'Strongest at code of the models that run in a browser: LiveCodeBench v6 44% (Google’s figure).' },
-    { key: 'gemma-4-e2b-mobile', name: 'Gemma 4 E2B, phone build', by: 'Google', gb: 2.6, id: 'onnx-community/gemma-4-E2B-it-qat-mobile-ONNX', cls: 'Gemma4ForConditionalGeneration',
-      dtype: { embed_tokens: 'q2f16', decoder_model_merged: 'q2f16', vision_encoder: 'fp16', audio_encoder: 'q2f16' }, fam: 'gemma', note: 'The same model, trained to work at 2 bits for phones.' },
-    { key: 'qwen3.5-2b', name: 'Qwen3.5 2B', by: 'Alibaba', gb: 1.6, id: 'onnx-community/Qwen3.5-2B-ONNX-OPT', cls: 'Qwen3_5ForConditionalGeneration',
-      dtype: { embed_tokens: 'q4f16', vision_encoder: 'q4f16', decoder_model_merged: 'q4f16' }, fam: 'qwen', note: 'Half the download. A little weaker at code.' },
-    { key: 'qwen3.5-0.8b', name: 'Qwen3.5 0.8B', by: 'Alibaba', gb: 0.65, id: 'onnx-community/Qwen3.5-0.8B-ONNX-OPT', cls: 'Qwen3_5ForConditionalGeneration',
-      dtype: { embed_tokens: 'q4f16', vision_encoder: 'q4f16', decoder_model_merged: 'q4f16' }, fam: 'qwen', note: 'Smallest and fastest. Weak at writing code; fine for explaining it.' },
+    { key: 'k2-horizon-0.9b', name: 'K2-Horizon 0.9B', by: 'MBZUAI IFM', gb: 0.67, repo: 'IFM/K2-Horizon-0.9B-GGUF', file: 'K2-Horizon-1B-Q4_K_M.gguf', fam: 'k2', fim: true,
+      note: 'Best published coding scores at its size (HumanEval+ 79.9). Fast on a CPU, and completes code at the cursor.' },
+    { key: 'qwen3.5-2b', name: 'Qwen3.5 2B', by: 'Alibaba', gb: 1.3, repo: 'unsloth/Qwen3.5-2B-GGUF', file: 'Qwen3.5-2B-Q4_K_M.gguf', fam: 'qwen',
+      note: 'Twice the size and about half the speed on a CPU. Better at explaining in plain English.' },
   ];
-  const recModel = () => (DEVICE === 'computer' ? 'gemma-4-e2b' : (navigator.deviceMemory || 4) >= 8 ? 'gemma-4-e2b-mobile' : 'qwen3.5-2b');
-  const localModel = () => AI_MODELS.find((m) => m.key === prefs.aiLocal) || AI_MODELS.find((m) => m.key === recModel());
-  let webgpu = null; // null until checked
-  (async () => {
-    try { webgpu = !!(navigator.gpu && await navigator.gpu.requestAdapter()); } catch { webgpu = false; }
-    applyPrefs();
-  })();
+  const recModel = () => 'k2-horizon-0.9b';
+  const localModel = () => AI_MODELS.find((m) => m.key === prefs.aiLocal) || AI_MODELS[0];
+  const cpuAI = typeof WebAssembly === 'object';
+  let aiMod = null;
+  const aiLib = async () => (aiMod || (aiMod = await import('./ai.js')));
   const machineLlm = () => onlineMachines().find((m) => m.llm);
   // AI shows only where it can work: never a button that does nothing.
-  const aiShown = () => prefs.ai && (prefs.aiVia === 'builtin' ? webgpu !== false : prefs.aiVia === 'direct' ? !!(prefs.aiUrl && prefs.aiModel) : !!machineLlm());
-  const aiReady = () => prefs.ai && (prefs.aiVia === 'builtin' ? webgpu !== false && (ai.state === 'ready' || prefs.aiLocalReady === localModel().key)
+  const aiShown = () => prefs.ai && (prefs.aiVia === 'builtin' ? cpuAI : prefs.aiVia === 'direct' ? !!(prefs.aiUrl && prefs.aiModel) : !!machineLlm());
+  const aiReady = () => prefs.ai && (prefs.aiVia === 'builtin' ? cpuAI && (ai.state === 'ready' || prefs.aiLocalReady === localModel().key)
     : prefs.aiVia === 'direct' ? !!(prefs.aiUrl && prefs.aiModel) : !!machineLlm());
-  const ai = { w: null, state: 'off', p: 0, err: '', key: '', waits: new Map(), load: null };
-  function aiWorker() {
-    if (ai.w) return ai.w;
-    ai.w = new Worker('aiworker.js', { type: 'module' });
-    ai.w.onmessage = (e) => {
-      const m = e.data;
-      if (m.type === 'progress') { ai.p = m.p; paintAiProgress(); }
-      else if (m.type === 'ready') { ai.state = 'ready'; ai.key = m.key; ai.p = 100; prefs.aiLocalReady = m.key; savePrefs(); if (ai.load) { ai.load.res(); ai.load = null; } }
-      else if (m.type === 'token') { const w = ai.waits.get(m.id); if (w && w.onToken) w.onToken(m.t); }
-      else if (m.type === 'done') { const w = ai.waits.get(m.id); if (w) { ai.waits.delete(m.id); w.res(m.text); } }
-      else if (m.type === 'error') {
-        const w = m.id && ai.waits.get(m.id);
-        if (w) { ai.waits.delete(m.id); w.rej(new Error(aiFriendly(m.text))); }
-        else { ai.state = 'error'; ai.err = aiFriendly(m.text); if (ai.load) { ai.load.rej(new Error(ai.err)); ai.load = null; } paintAiProgress(); }
-      }
-    };
-    ai.w.onerror = () => { ai.state = 'error'; ai.err = 'The coding model could not start in this browser.'; if (ai.load) { ai.load.rej(new Error(ai.err)); ai.load = null; } };
-    return ai.w;
-  }
-  const aiFriendly = (t) => (/webgpu|adapter|GPU/i.test(t) ? 'This device’s GPU could not run the model. Try a smaller model, or use one on your machine.' : /fetch|network|Failed to load/i.test(t) ? 'The model download stopped. Check your connection and try again; finished parts are kept.' : /memory|OOM|allocation/i.test(t) ? 'Not enough memory for this model here. Choose a smaller one.' : t);
+  const ai = { state: 'off', p: 0, err: '', key: '', load: null };
+  const aiFriendly = (t) => (/fetch|network|Failed to load|download/i.test(t) ? 'The model download stopped. Check your connection and try again.' : /memory|OOM|allocation|Aborted/i.test(t) ? 'Not enough memory for this model here. Choose the smaller one.' : /quota|space/i.test(t) ? 'The browser has no room to keep the model. Free some space and try again.' : t);
   function aiLoad() {
     const cfg = localModel();
     if (ai.state === 'ready' && ai.key === cfg.key) return Promise.resolve();
-    if (ai.load) return ai.load.p;
-    ai.state = 'loading'; ai.err = ''; ai.p = 0;
-    let res, rej; const p = new Promise((a, b) => { res = a; rej = b; }); ai.load = { p, res, rej };
-    aiWorker().postMessage({ type: 'load', cfg });
-    return p;
+    if (ai.load) return ai.load;
+    ai.state = 'loading'; ai.err = ''; ai.p = 0; paintAiProgress();
+    ai.load = (async () => {
+      try {
+        const lib = await aiLib();
+        await lib.load(cfg, (p) => { ai.p = p; paintAiProgress(); });
+        ai.state = 'ready'; ai.key = cfg.key; ai.p = 100; prefs.aiLocalReady = cfg.key; savePrefs();
+      } catch (err) { ai.state = 'error'; ai.err = aiFriendly(String((err && err.message) || err)); throw new Error(ai.err); }
+      finally { ai.load = null; paintAiProgress(); }
+    })();
+    return ai.load;
   }
+  // prompts in each model's own format; thinking kept short (K2) or off (Qwen)
+  function aiPrompt(fam, messages) {
+    if (fam === 'k2') return messages.map((m) => `<|ifm|im_start|>${m.role}\n${m.content}<|ifm|im_end|>`).join('') + '<|ifm|im_start|>assistant\n<ifm|think_fast>\n'; // brief thinking: tested to keep this small model on track
+    return messages.map((m) => `<|im_start|>${m.role}\n${m.content}<|im_end|>\n`).join('') + '<|im_start|>assistant\n<think>\n\n</think>\n\n';
+  }
+  const AI_STOP = ['<|ifm|im_end|>', '<|im_end|>', '<|endoftext|>'];
   async function localChat(messages, maxTokens, onToken) {
     await aiLoad();
-    return new Promise((res, rej) => { const id = uid(); ai.waits.set(id, { res, rej, onToken }); aiWorker().postMessage({ type: 'chat', id, cfg: localModel(), messages, max: maxTokens }); });
+    const cfg = localModel(); const lib = await aiLib();
+    const raw = await lib.generate(aiPrompt(cfg.fam, messages), { max: maxTokens + (cfg.fam === 'k2' ? 500 : 0), stop: AI_STOP, onToken, sampling: { frequency_penalty: 0.2, presence_penalty: 0.1 } });
+    return raw.replace(/^[\s\S]*<\/ifm\|think[a-z_]*>/, '').replace(/^[\s\S]*<\/think>/, '').trim();
+  }
+  // fill in the middle: the model sees the code before and after the cursor
+  async function localFill(before, after) {
+    await aiLoad();
+    const cfg = localModel(); const lib = await aiLib();
+    if (!cfg.fim) return null;
+    const t = await lib.generate(`<|fim_prefix|>${before}<|fim_suffix|>${after}<|fim_middle|>`, { max: 64, stop: ['<|endoftext|>', '<|fim_pad|>', '<|fim_prefix|>', '\n\n', '\ndef ', '\nclass '], sampling: { frequency_penalty: 0.2 } });
+    return t.replace(/\s+$/, '');
   }
   function paintAiProgress() {
-    const b = $('panel') && $('panel').querySelector('[data-aiload]'); if (!b) return;
-    b.textContent = ai.state === 'loading' ? `Downloading… ${Math.round(ai.p)}%` : ai.state === 'error' ? 'Try again' : `Download (${localModel().gb} GB, once)`;
-    b.disabled = ai.state === 'loading';
-    const bar = $('panel').querySelector('.aibar i'); if (bar) bar.style.width = `${Math.round(ai.p)}%`;
-    const er = $('panel').querySelector('#aiErr'); if (er) er.textContent = ai.state === 'error' ? ai.err : '';
+    const host = $('panel'); if (!host) return;
+    const b = host.querySelector('[data-aiload]');
+    if (b) { b.textContent = ai.state === 'loading' ? `Downloading… ${Math.round(ai.p)}%` : ai.state === 'error' ? 'Try again' : `Download (${localModel().gb} GB, once)`; b.disabled = ai.state === 'loading'; }
+    const bar = host.querySelector('.aibar i'); if (bar) bar.style.width = `${Math.round(ai.p)}%`;
+    const er = host.querySelector('#aiErr'); if (er) er.textContent = ai.state === 'error' ? ai.err : '';
   }
-  async function chat(messages, maxTokens = 500) {
+  async function chat(messages, maxTokens = 500, onToken) {
     if (!prefs.ai) throw new Error('AI is off. Turn it on in Customise > AI.');
     if (prefs.aiVia === 'builtin') {
-      if (webgpu === false) throw new Error('This browser has no WebGPU, so the coding model cannot run on this device. Use a model on one of your machines (Customise > AI).');
-      const t = await localChat(messages, maxTokens);
+      const t = await localChat(messages, maxTokens, onToken);
       if (!t) throw new Error('The model returned nothing. Try again.');
       return t;
     }
@@ -1611,19 +1718,19 @@ def __pikko_figs():
     if (!text) throw new Error('The model returned nothing. Try again.');
     return text;
   }
-  const stripFence = (t) => t.replace(/^\s*```[\w-]*\n?/, '').replace(/\n?```\s*$/, '').replace(/\s+$/, '');
+  const stripFence = (t) => { const m = t.match(/```[\w-]*\n([\s\S]*?)(```|$)/); return (m ? m[1] : t).replace(/\s+$/, ''); };
   function aiSetupHtml() {
     const seg = (key, opts) => `<span class="seg">${opts.map(([v, l]) => `<button data-aik="${key}" data-v="${v}" aria-pressed="${prefs[key] === v}">${l}</button>`).join('')}</span>`;
     const field = (key, label, ph, type = 'text') => `<label class="field"><span>${label}</span><input data-aif="${key}" type="${type}" value="${esc(prefs[key] || '')}" placeholder="${ph}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>`;
     const cfg = localModel(); const rec = recModel();
     const here = ai.state === 'ready' && ai.key === cfg.key;
-    const builtin = webgpu === false
-      ? '<p class="note" data-s="error">This browser has no WebGPU, so a model cannot run on this device. Use a model on one of your machines, or turn AI off.</p>'
+    const builtin = !cpuAI
+      ? '<p class="note" data-s="error">This browser cannot run WebAssembly, so a model cannot run here. Use a model on one of your machines, or turn AI off.</p>'
       : `<div class="aimodels">${AI_MODELS.map((m) => `<button class="opt" data-aimodel="${m.key}" aria-checked="${m.key === cfg.key}"><span class="grow"><b>${m.name}</b><small>${m.by} · ${m.gb} GB download · ${m.note}${m.key === rec ? ' <span class="rec">Best for this device</span>' : ''}</small></span></button>`).join('')}</div>
         ${here ? '<p class="note" data-s="ready">Loaded on this device and ready.</p>'
           : prefs.aiLocalReady === cfg.key ? '<p class="note">Downloaded. It loads when you first ask AI.</p>'
             : `<div class="prow"><button class="btn primary" data-aiload></button></div><div class="aibar"><i style="width:${Math.round(ai.p)}%"></i></div>`}
-        <small class="dim" id="aiErr"></small><small class="dim">Runs on this device with WebGPU, so your code never leaves it. The download happens once.</small>`;
+        <small class="dim" id="aiErr"></small><small class="dim">Runs on this device’s CPU, no GPU needed, so your code never leaves it. The download happens once.</small>`;
     return `<div class="set"><span>AI</span><button class="switch" data-aisw role="switch" aria-checked="${!!prefs.ai}" aria-label="AI"></button></div>
       ${prefs.ai ? `<div class="set"><span>Model runs</span>${seg('aiVia', [['builtin', 'On this device'], ['pc', 'On my machine'], ['direct', 'AI service']])}</div>
       ${prefs.aiVia === 'builtin' ? builtin
@@ -1637,7 +1744,7 @@ def __pikko_figs():
     host.querySelectorAll('[data-aik]').forEach((b) => b.addEventListener('click', () => { prefs[b.dataset.aik] = b.dataset.v; savePrefs(); repaint(); }));
     host.querySelectorAll('[data-aif]').forEach((i) => i.addEventListener('change', () => { prefs[i.dataset.aif] = i.value.trim(); savePrefs(); }));
     host.querySelectorAll('[data-aimodel]').forEach((b) => b.addEventListener('click', () => { if (ai.state === 'loading') { toast('Wait for the current download to finish.'); return; } prefs.aiLocal = b.dataset.aimodel; savePrefs(); repaint(); }));
-    host.querySelectorAll('[data-aiload]').forEach((b) => b.addEventListener('click', () => { aiLoad().then(() => { toast(`${localModel().name} is ready on this device.`); repaint(); }).catch(() => paintAiProgress()); paintAiProgress(); }));
+    host.querySelectorAll('[data-aiload]').forEach((b) => b.addEventListener('click', () => { aiLoad().then(() => { toast(`${localModel().name} is ready on this device.`); repaint(); }).catch(() => paintAiProgress()); }));
     paintAiProgress();
     host.querySelectorAll('[data-aitest]').forEach((b) => b.addEventListener('click', async () => {
       host.querySelectorAll('[data-aif]').forEach((i) => { prefs[i.dataset.aif] = i.value.trim(); }); savePrefs();
@@ -1667,20 +1774,21 @@ def __pikko_figs():
       if (kind === 'complete') { closeSheet(); ed && ed.focus(); askAI(); return; }
       const out = $('aiOut'); const ask = ($('aiAsk')?.value || '').trim();
       if (kind === 'write' && !ask) { $('aiAsk').focus(); out.innerHTML = '<p class="dim">Type what the cell should do first.</p>'; return; }
-      out.innerHTML = '<p class="dim">Asking AI…</p>'; stats.aiAsked++; saveStats();
+      out.innerHTML = `<p class="dim">${prefs.aiVia === 'builtin' && !(ai.state === 'ready') ? 'Loading the coding model…' : 'Asking AI…'}</p><pre class="aistream"></pre>`; stats.aiAsked++; saveStats();
+      const live = (t, all) => { const pre = out.querySelector('.aistream'); if (pre) { out.querySelector('p').textContent = 'Writing…'; pre.textContent = all.replace(/^[\s\S]*<\/ifm\|think[a-z_]*>/, '').replace(/^[\s\S]*<\/think>/, '').slice(-1500); } };
       try {
         if (kind === 'explain') {
           const t = await chat([{ role: 'system', content: 'Explain notebook code to a learner. Plain English, Markdown, at most 150 words. Say what it does, then anything to watch out for.' },
-            { role: 'user', content: `Code:\n${c.src}\n\n${lastOut ? `Its last output:\n${lastOut}` : ''}${ask ? `\n\nThe learner asks: ${ask}` : ''}` }], 400);
+            { role: 'user', content: `Code:\n${c.src}\n\n${lastOut ? `Its last output:\n${lastOut}` : ''}${ask ? `\n\nThe learner asks: ${ask}` : ''}` }], 400, live);
           out.innerHTML = `<div class="md aimd">${DOMPurify.sanitize(marked.parse(t))}</div><div class="prow"><button class="btn" id="aiAddText">Add as text cell below</button></div>`;
           $('aiAddText').onclick = () => { const { p, nb } = cur(); const i = nb.cells.indexOf(c); nb.cells.splice(i + 1, 0, cellOf('text', t)); touch(p, nb); closeSheet(); openId = c.id; paintCells(false); toast('Explanation added below the cell.'); };
           return;
         }
-        const sys = 'You write Python for one Jupyter notebook cell. Reply with only the full code for the cell: no backticks, no prose outside Python comments.';
+        const sys = 'You write Python for one Jupyter notebook cell. Think briefly, then reply with one ```python code block that holds the whole new cell.';
         const user = kind === 'fix'
           ? `Other cells, for context:\n${others() || '(none)'}\n\nThis cell:\n${c.src}\n\nIt failed with:\n${lastOut}\n\nReturn the corrected cell.`
           : `Other cells, for context:\n${others() || '(none)'}\n\nThis cell now:\n${c.src || '(empty)'}\n\nTask: ${ask}\n\nReturn the new full content of this cell.`;
-        const code = stripFence(await chat([{ role: 'system', content: sys }, { role: 'user', content: user }], 900));
+        const code = stripFence(await chat([{ role: 'system', content: sys }, { role: 'user', content: user }], 900, live));
         out.innerHTML = '<pre class="code cm-s-pnb aicode"></pre><div class="prow"><button class="btn primary" id="aiReplace">Replace cell</button><button class="btn" id="aiBelow">Add as new cell below</button></div>';
         CodeMirror.runMode(code, 'python', out.querySelector('pre'));
         const use = (replace) => {
@@ -1706,6 +1814,14 @@ def __pikko_figs():
     const fromComment = sug.commentHint;
     aiBusy = true; paint(); stats.aiAsked++; saveStats();
     try {
+      if (prefs.aiVia === 'builtin' && localModel().fim && !fromComment) {
+        const nbc = cur().nb.cells; const above = nbc.slice(0, nbc.indexOf(c)).filter((k) => k.type === 'code').map((k) => k.src).join('\n\n').slice(-1500);
+        const before = `${above ? `${above}\n\n` : ''}${val.slice(0, idx)}`; const after = val.slice(idx);
+        let fill = await localFill(before, after);
+        if (fill && /^\s*$/.test(x.before)) fill = fill.replace(/^[ \t]+/, '');
+        if (!fill || !fill.trim()) throw new Error('The model had nothing to add here.');
+        aiSug = { text: fill, tier: 3, label: fill }; aiBusy = false; paint(); return;
+      }
       let text = stripFence(await chat([
         { role: 'system', content: 'You complete Python code in a notebook. Reply with only the code to insert at <CURSOR>. No explanation, no backticks, no repeating code that is already there.' },
         { role: 'user', content: `Other cells:\n${others || '(none)'}\n\nCurrent cell:\n${val.slice(0, idx)}<CURSOR>${val.slice(idx)}\n\n${fromComment ? 'Write the Python code that does what the comment just above the cursor says.' : 'Complete the Python code at the cursor: finish the line, or add a short block if the line opens one.'}` },
@@ -1738,7 +1854,7 @@ def __pikko_figs():
     bar.addEventListener('pointerup', end); bar.addEventListener('pointercancel', end);
   }
   // ---------- start ----------
-  applyPrefs();
+  applyPrefs(); fun.apply();
   // A link like #pc=ABCDEFGHJK comes from pocnote on a computer (its printout or QR code). Save it, drop it from the address bar, connect.
   function takeConnectLink() {
     const w = location.hash.match(/^#ws=([A-HJ-NP-Z2-9]{10})\.([A-Za-z0-9]{20,64})$/);

@@ -122,3 +122,12 @@ cd relay && npx wrangler deploy                                        # relay
 npx wrangler pages deploy web --project-name pocnote --branch main     # app and landing page
 ```
 On Windows PowerShell, use `npx.cmd`.
+
+## Added on 31 December 2026
+
+- **Auto placement** (`web/app.js`, "Auto" section): each cell runs in the browser first and moves to a machine when it needs a package a browser cannot run, a GPU, more memory, or variables that live on a machine. Variables travel as pickles; functions, classes and imports travel as source (`web/pyworker.js` MOVER, `pocnote.py` put/take).
+- **Workspaces and the pool**: one workspace code + key; any number of machines join with one command (or a lab starter file). Each machine (`web/pocnote.py`) keeps a pool of Python processes, one per CPU core. `pocnote.map(fn, items)` in a cell splits the items into parts; the app's scheduler (`clusterRun`) hands parts to free cores on every machine, retries parts from machines that drop out, and returns the results in order. It works from browser cells (`await pocnote.map(...)`) and from cells running on a machine.
+- **Built-in AI on the CPU** (`web/ai.js`): wllama (llama.cpp in WebAssembly) with K2-Horizon-0.9B. No GPU is used. See `docs/AI-MODELS.md`.
+- **Git workspace** (`web/git.js`): GitHub repositories inside pocnote through the GitHub REST API and the user's own token: browse, edit, Pull, Commit & push (one commit via the Git data API), branches, clash handling, and "Run in a notebook" / "Save to repo".
+- **Fun modes** (`web/fun.js`): Corgi, Kitty and Crab modes, and Power level (sparks, combo counter, optional shake). Off by default.
+- Tests: `tests/auto_test.py`, `tests/cluster_test.py`, `tests/git_test.py` (with `tests/fake_github.py`), `tests/ai_test.py` (real model).

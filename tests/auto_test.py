@@ -36,7 +36,8 @@ FAKE_SMI = '#!/bin/sh\necho "NVIDIA GeForce RTX 3060, 12288"\n'
 def start_agent(name, token, gpu):
     home = tempfile.mkdtemp(prefix="pn-%s-" % name)
     work = os.path.join(home, "pocnote"); os.makedirs(work)
-    env = dict(os.environ, HOME=home, POCNOTE_RELAY="ws://127.0.0.1:8787", POCNOTE_APP=APP.rsplit("/", 1)[0], POCNOTE_NAME=name, POCNOTE_DIR=work, NO_PROXY="127.0.0.1,localhost")
+    env = dict(os.environ, HOME=home, POCNOTE_RELAY=os.environ.get("RELAY_WS", "ws://127.0.0.1:8787"), POCNOTE_APP=APP.rsplit("/", 1)[0], POCNOTE_NAME=name, POCNOTE_DIR=work, NO_PROXY="127.0.0.1,localhost")
+    if os.environ.get("LIVE"): env["SSL_CERT_FILE"] = os.path.expanduser("~/.ccr/ca-bundle.crt")
     if gpu:
         open(os.path.join(work, "torch.py"), "w").write(FAKE_TORCH)
         bindir = os.path.join(home, "bin"); os.makedirs(bindir)
@@ -58,15 +59,16 @@ def run_cell(pg, i):
 
 agents = []
 with sync_playwright() as p:
-    b = p.chromium.launch()
-    ctx = b.new_context(viewport={"width": 1280, "height": 900})
+    proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+    b = p.chromium.launch(proxy={"server": proxy} if (proxy and os.environ.get("LIVE")) else None)
+    ctx = b.new_context(viewport={"width": 1280, "height": 900}, ignore_https_errors=True)
     pg = ctx.new_page(); errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)))
-    pg.add_init_script("localStorage.setItem('pnb.relay', JSON.stringify('http://127.0.0.1:8787'))")
+    if not os.environ.get("LIVE"): pg.add_init_script("localStorage.setItem('pnb.relay', JSON.stringify('http://127.0.0.1:8787'))")
     pg.goto(APP); pg.wait_for_timeout(1500)
     pg.locator(".card").first.click(); pg.wait_for_timeout(800)
     check("notebook defaults to Auto", "Auto" in pg.locator("#rtName").inner_text(), pg.locator("#rtName").inner_text())
-    check("AI button hidden without WebGPU", pg.evaluate("document.body.classList.contains('no-ai')"))
+    check("AI is offered without a GPU (it runs on the CPU)", not pg.evaluate("document.body.classList.contains('no-ai')"))
     pg.locator("#runtime").click(); pg.wait_for_timeout(800)
     cmd = pg.locator("#cCmd").inner_text()
     check("join command shown with a token", re.search(r"pocnote\.py.* [A-Z2-9]{10}\.[A-Za-z0-9]{32}$", cmd) is not None, cmd)

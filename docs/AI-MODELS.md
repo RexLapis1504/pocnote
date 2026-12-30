@@ -4,35 +4,38 @@ Checked on 31 December 2026. Re-check every few months: small models change fast
 
 ## Bottom line
 
-- **On a computer's browser:** Gemma 4 E2B (Google, Apache 2.0). It has the best published coding score of the small models that already run in a browser with WebGPU. Download: about 3.4 GB, once.
-- **On a phone:** Gemma 4 E2B phone build (2-bit, about 2.6 GB) if the phone has 8 GB of memory or more; otherwise Qwen3.5 2B (about 1.6 GB).
-- **On a connected machine:** K2-Horizon-0.9B (MBZUAI IFM, Apache 2.0), served by llama.cpp or Ollama. It has the best published coding scores at its size, but it cannot run in a browser yet.
-- The user can pick another model in Customise > AI. AI is hidden where no model can run, so the button never does nothing.
+- **The built-in AI runs on the CPU, never the GPU.** It uses wllama 4.1 (llama.cpp compiled to WebAssembly). It works on any computer or phone browser, with no GPU, no WebGPU, no server and no account.
+- **Default model: K2-Horizon-0.9B** (MBZUAI IFM, Apache 2.0), Q4_K_M GGUF, 0.67 GB, downloaded once into the browser's private storage.
+- **Other choice: Qwen3.5 2B** (Alibaba, Apache 2.0), Q4_K_M GGUF, 1.3 GB.
+- **On a connected machine:** any model served by llama.cpp, Ollama or vLLM, through `POCNOTE_LLM`.
 
-## What was compared
+## Why K2-Horizon-0.9B
 
-| Model | Maker, licence | Size | Coding scores (source) | Runs in a browser? |
-|---|---|---|---|---|
-| Gemma 4 E2B | Google, Apache 2.0 | 2.3B effective | LiveCodeBench v6 44.0%, Codeforces 633 (Google model card) | Yes: `onnx-community/gemma-4-E2B-it-ONNX`, Transformers.js, WebGPU |
-| Gemma 4 E4B | Google, Apache 2.0 | 4.5B effective | LiveCodeBench v6 52.0% (Google model card) | ONNX exists, but the download is too large for most browsers |
-| K2-Horizon-0.9B | MBZUAI IFM, Apache 2.0 | 0.9B (1.1B with embeddings) | HumanEval+ 79.9, MBPP+ 68.0, LiveCodeBench v6 37.4 (IFM model card) | No: custom architecture, GGUF needs llama.cpp b11454 or newer. Reasoning model: best results need long outputs |
-| Qwen3.5 2B | Alibaba, Apache 2.0 | 2B | HumanEval+ 75.6, MBPP+ 67.7, LiveCodeBench v6 29.8 (from the K2-Horizon card) | Yes: `onnx-community/Qwen3.5-2B-ONNX-OPT` |
-| Qwen3.5 0.8B | Alibaba, Apache 2.0 | 0.8B | HumanEval+ 16.5, LiveCodeBench v6 6.6 (from the K2-Horizon card) | Yes: `onnx-community/Qwen3.5-0.8B-ONNX-OPT` |
-| Qwen2.5-Coder 0.5B to 7B | Alibaba | | Superseded | Yes (WebLLM) |
-| Qwen 3.7 | Alibaba | | | No open weights: API only (Max, Plus, Flash) |
-| DeepSeek V4 / V4.1-Flash | DeepSeek, MIT | 284B to 1.6T MoE | Strong, but far too large for a device | No. Use through an AI service |
+| | K2-Horizon-0.9B | Qwen3.5 2B |
+|---|---|---|
+| HumanEval+ / MBPP+ / LiveCodeBench v6 (K2-Horizon model card) | 79.9 / 68.0 / 37.4 | 75.6 / 67.7 / 29.8 |
+| Download (Q4_K_M) | 0.67 GB | 1.3 GB |
+| CPU speed in our test (2 slow cores, one thread) | about 6.5 tokens/s | about 3.3 tokens/s |
+| Fill in the middle (complete at the cursor) | Yes | No |
 
-Scores from different model cards use different test setups, so compare them only roughly.
+Gemma 4 E2B scores higher (LiveCodeBench v6 44%, Google's figure) but its download is 3.4 GB and it is built for GPU use in the browser, so it does not fit the CPU-only rule.
 
-## How it runs
+## Settings that were tested
 
-- `web/aiworker.js` loads Transformers.js 4.4.0 from jsDelivr in a module worker, with `device: 'webgpu'`.
-- Thinking is off for speed: Gemma without the `<|think|>` token; Qwen3.5 with an empty `<think></think>` block.
-- The weights come from Hugging Face once and stay in the browser cache.
+- **Write, fix, explain:** K2's `think_fast` mode (a short thought before the answer), the instruction "reply with one python code block", temperature 0, frequency penalty 0.2, presence penalty 0.1. Without the penalty, or with no thinking, the model sometimes loops on long prompts.
+- **Complete at the cursor:** fill in the middle (`<|fim_prefix|>…<|fim_suffix|>…<|fim_middle|>`), using the cells above and the code after the cursor; it stops at the first blank line or the next `def`/`class`.
+- **Always stream:** wllama's non-streamed result can drop lines; pocnote builds the text from the stream.
+- Test: `tests/ai_test.py` (real model, real app). On a 2-core test machine: model ready in 19 s after download, a code answer in about 55 s, a completion in about 4 s. Laptops with more cores and multi-threading are several times faster (the app sends the headers that turn multi-threading on).
+
+## Not chosen
+
+- Qwen 3.7: no open weights (API only).
+- DeepSeek: no small model; V4.1-Flash is 552B parameters.
+- Qwen2.5-Coder: superseded.
 
 ## Sources
 
+- K2-Horizon-0.9B: https://huggingface.co/IFM/K2-Horizon-0.9B (arXiv 2611.21003); GGUF: https://huggingface.co/IFM/K2-Horizon-0.9B-GGUF
+- Qwen3.5 2B GGUF: https://huggingface.co/unsloth/Qwen3.5-2B-GGUF
+- wllama: https://github.com/ngxson/wllama
 - Gemma 4 model card: https://ai.google.dev/gemma/docs/core/model_card_4
-- K2-Horizon-0.9B: https://huggingface.co/IFM/K2-Horizon-0.9B and arXiv 2611.21003
-- Qwen 3.7 has no open weights: https://www.thinkfacility.com/blog/qwen-models-explained-qwen3-8-max-flash-27b/
-- Qwen3.5 in the browser: https://huggingface.co/spaces/webml-community/Qwen3.5-WebGPU
