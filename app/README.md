@@ -15,4 +15,12 @@ npm run web:build      # web build in dist/ (also used by the desktop app)
 npm run typecheck && npm run lint
 ```
 
+On Windows, build the Android app from a short folder such as `C:\pn`. The C++ build tools stop at 260-character paths, and a deep folder such as `C:\Ebhanan\Personal Project\pocnote` goes over that:
+
+```
+robocopy app C:\pn\app /E /XD .cxx & robocopy core C:\pn\core /E
+cd C:\pn\app\android
+gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
+```
+
 GitHub Actions (`../.github/workflows/build.yml`) builds the web app, an Android APK, an iOS simulator build and the desktop apps on every push.
