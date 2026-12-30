@@ -194,7 +194,7 @@ import { firstToken } from './suggest.js';
   });
 
   function setTop({ title, back, runtime }) {
-    $('title').textContent = title; $('back').hidden = !back; $('runtime').hidden = !runtime;
+    $('title').textContent = title; $('back').hidden = !back; $('runtime').hidden = !runtime; $('themeBtn').hidden = !!runtime;
     if (back) { $('backLabel').textContent = back; $('back').title = `Back to ${back}`; $('back').setAttribute('aria-label', `Back to ${back}`); }
     paintRuntime();
   }
@@ -1016,7 +1016,7 @@ def __pikko_figs():
       } else if (b.id === 'kReset') { Object.assign(prefs, { ...DEFAULTS, pcCode: prefs.pcCode, kaggleToken: prefs.kaggleToken, kaggleUser: prefs.kaggleUser, logging: prefs.logging, aiUrl: prefs.aiUrl, aiModel: prefs.aiModel, aiKey: prefs.aiKey, aiVia: prefs.aiVia }); }
       else return;
       const keymapChanged = b.dataset.k === 'keymap';
-      savePrefs(); paintCustomise();
+      savePrefs(); paintCustomise(); paintThemeBtn();
       if (keymapChanged && route.view === 'notebook' && openId) paintCells(false);
       if (keymapChanged && prefs.keymap === 'vim') loadVim().then(() => toast('Vim keys on. Shift+Esc leaves the editor.')).catch((err) => toast(friendly(err), 6000));
     };
@@ -1025,6 +1025,14 @@ def __pikko_figs():
     host.querySelector('#kBigger').onclick = (e) => { e.stopPropagation(); size(1); };
   }
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyPrefs);
+  // Theme switch in the top bar: System, then Light, then Black (also in Customise).
+  const THEME_ICON = { system: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>',
+    light: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+    black: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>' };
+  const THEME_NAME = { system: 'Theme: same as device', light: 'Theme: light', black: 'Theme: black' };
+  const paintThemeBtn = () => { const b = $('themeBtn'); b.innerHTML = THEME_ICON[prefs.ui] || THEME_ICON.system; b.title = THEME_NAME[prefs.ui]; b.setAttribute('aria-label', THEME_NAME[prefs.ui]); };
+  $('themeBtn').addEventListener('click', () => { const o = ['system', 'light', 'black']; prefs.ui = o[(o.indexOf(prefs.ui) + 1) % 3]; savePrefs(); paintThemeBtn(); toast(THEME_NAME[prefs.ui].replace('Theme: ', 'Theme set to '), 1800); });
+  paintThemeBtn();
 
   // ---------- editing dock: suggestion bar + key row ----------
   function setEditing(on) {
