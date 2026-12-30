@@ -45,8 +45,10 @@ export class ComputerLink {
     if (this.timer) clearTimeout(this.timer);
     this.set('busy', 'Connecting…');
     let ws: WebSocket;
-    // Phones send no Origin of their own, so name pocnote's site; browsers ignore this and send theirs.
-    try { ws = new (WebSocket as any)(`${this.relay.replace(/^http/, 'ws')}/link?role=app&code=${code}`, undefined, { headers: { Origin: 'https://pocnote.pages.dev' } }); } catch { this.set('error', 'Cannot reach the pocnote relay.'); return; }
+    const url = `${this.relay.replace(/^http/, 'ws')}/link?role=app&code=${code}`;
+    // Phone apps send no Origin of their own, so they name pocnote's site. Browsers send their own and must get a plain call.
+    const native = typeof navigator !== 'undefined' && (navigator as any).product === 'ReactNative';
+    try { ws = native ? new (WebSocket as any)(url, [], { headers: { Origin: 'https://pocnote.pages.dev' } }) : new WebSocket(url); } catch { this.set('error', 'Cannot reach the pocnote relay.'); return; }
     this.ws = ws;
     ws.onopen = () => { this.tries = 0; if (this.beat) clearInterval(this.beat); this.beat = setInterval(() => { if (ws.readyState === 1) ws.send('ping'); }, 30000); };
     ws.onmessage = (ev) => this.onMessage(String(ev.data));
