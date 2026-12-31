@@ -4,6 +4,8 @@
 //  - repositories on the person's machines, through that machine's own git and sign-in.
 // Browse and edit files, Run a file, search inside files, and Pull or Commit & push with one button.
 import { HOSTS, makeHost } from './hosts.js';
+import { makeBoard } from './board.js';
+import { TEMPLATES } from './templates.js';
 
 export function makeGit(ui) {
   const { $, esc, toast, ask, confirmDlg, setTop, actions, go, store, prefs, savePrefs, showPop, loadScript, ICON, DEVICE, fmtAgo, openAsNotebook, machines, machineGit, machineTests, openSheet, closeSheet, runFile } = ui;
@@ -27,17 +29,20 @@ export function makeGit(ui) {
   const localList = () => store.get('pnb.local', []);
   const localFiles = (id) => store.get(`pnb.local.${id}`, {});
   const saveLocal = (id, files) => { store.set(`pnb.local.${id}`, files); const l = localList(); const p = l.find((x) => x.id === id); if (p) { p.updated = Date.now(); store.set('pnb.local', l); } };
-  const STARTERS = {
-    'main.py': 'from helpers import greet\n\nname = "pocnote"\nprint(greet(name))\nfor i in range(1, 4):\n    print(i, "x", i, "=", i * i)\n',
-    'helpers.py': 'def greet(who):\n    return f"Hello, {who}!"\n',
-    'README.md': '# My project\n\nPress **Run** on `main.py`. Files in this project can import each other.\n',
-  };
-  async function newLocal() {
-    const name = await ask('New project', 'My project', 'Create', 'Project name'); if (!name) return;
-    const id = Math.random().toString(36).slice(2, 10);
-    store.set('pnb.local', [{ id, name, updated: Date.now() }, ...localList()]);
-    store.set(`pnb.local.${id}`, { ...STARTERS });
-    go(`local/${id}`);
+  const BOARD = '.pocnote/board.json';
+  const boards = makeBoard({ esc, toast, openSheet, closeSheet, confirmDlg, ask, md: (t) => (window.DOMPurify && window.marked ? DOMPurify.sanitize(marked.parse(t)) : esc(t)) });
+  function newLocal() { // pick an example project to start from
+    openSheet(`<h2>New project</h2><p class="dim">Start from an example. Each one comes with a board that walks through its workflow.</p>
+      <div class="tpls">${TEMPLATES.map((t) => `<button class="tpl" data-tpl="${t.id}"><b>${esc(t.name)}</b><span>${esc(t.blurb)}</span><small>${esc(t.tag)} · ${Object.keys(t.files).length} files</small></button>`).join('')}</div>`, (h) => {
+      h.querySelectorAll('[data-tpl]').forEach((b) => { b.onclick = async () => {
+        const t = TEMPLATES.find((x) => x.id === b.dataset.tpl); closeSheet();
+        const name = await ask('New project', t.id === 'blank' ? 'My project' : t.name, 'Create', 'Project name'); if (!name) return;
+        const id = Math.random().toString(36).slice(2, 10);
+        store.set('pnb.local', [{ id, name, updated: Date.now(), tpl: t.id }, ...localList()]);
+        store.set(`pnb.local.${id}`, { ...t.files, [BOARD]: t.board(name) });
+        go(`local/${id}`);
+      }; });
+    });
   }
 
   // ---------- connect a host ----------
@@ -232,24 +237,54 @@ export function makeGit(ui) {
     const n = changed().length;
     $('view').innerHTML = `<div class="gitbar">
         ${st.kind === 'l' ? `<span class="chip mchip" title="Saved in this browser">${ICON.branch}<span>In this browser</span></span>` : `<button class="chip" id="gBranch" title="Switch branch">${ICON.branch}<span>${esc(st.branch)}</span></button>`}
+        <span class="seg gview" role="group" aria-label="View"><button data-view="files" aria-pressed="${st.view !== 'board'}">Files</button><button data-view="board" aria-pressed="${st.view === 'board'}">Board</button></span>
         <span class="gitwhen dim" title="${esc(st.msg || '')}">${esc((st.msg || '').split('\n')[0].slice(0, 60))}</span>
         ${st.kind === 'm' ? `<span class="chip mchip" title="Uses git and the sign-in on this machine">${esc(st.owner)}${st.ahead ? ` · ${st.ahead} to push` : ''}${st.behind ? ` · ${st.behind} to pull` : ''}</span>` : BROWSER.has(st.kind) && st.kind !== 'gh' ? `<span class="chip mchip">${HOSTS[st.kind].name}</span>` : ''}
         <span class="grow"></span>
-        ${st.kind === 'm' ? '<button class="btn sm" id="gTest" title="Run the tests on this machine">Run tests</button>' : ''}
+        ${st.kind === 'm' || hasTests() ? '<button class="btn sm" id="gTest" title="Run the tests">Run tests</button>' : ''}
         ${st.kind === 'l' ? '' : `<button class="btn sm" id="gPull" title="Get the latest">${ICON.down}<span>Pull</span></button>
         <button class="btn sm primary" id="gPush" ${n ? '' : 'disabled'} title="Commit your changes and push them to ${esc(hostName())}">${ICON.up}<span>Commit &amp; push${n ? ` (${n})` : ''}</span></button>`}
       </div>
       <div class="gitsplit${st.open ? ' hasfile' : ''}"><aside class="gtree"><div class="gfind"><input id="gFilter" placeholder="Find a file" value="${esc(st.filter)}" autocomplete="off" spellcheck="false" aria-label="Find a file">
         <input id="gSearch" placeholder="Search inside files" autocomplete="off" spellcheck="false" aria-label="Search inside files"></div><div id="gList"></div></aside>
-        <section class="gfile" id="gFile"></section></div><div class="gout" id="gOut" hidden><div class="gouth"><b id="gOutT">Output</b><span class="grow"></span><button class="icon" id="gOutX" aria-label="Close the output">✕</button></div><pre id="gOutP"></pre><div id="gOutF" hidden></div></div>`;
+        <section class="gfile" id="gFile"></section></div><div class="gout" id="gOut" hidden><div class="gouth"><b id="gOutT">Output</b><span class="grow"></span><button class="icon" id="gOutX" aria-label="Close the output">✕</button></div><pre id="gOutP"></pre><div id="gOutI"></div><div id="gOutF" hidden></div></div>`;
+    $('view').querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => { if (st.view === b.dataset.view) return; st.view = b.dataset.view; paintRepo(); }; });
+    if (st.view === 'board') { const split = $('view').querySelector('.gitsplit'); split.outerHTML = '<div class="gboard" id="gBoard"></div>'; mountBoard(); }
     if ($('gTest')) $('gTest').onclick = runTests;
     $('gOutX').onclick = () => { $('gOut').hidden = true; };
     if ($('gBranch')) $('gBranch').onclick = (e) => switchBranch(e.currentTarget);
     if ($('gPull')) { $('gPull').onclick = pull; $('gPush').onclick = push; }
+    if (st.view === 'board') return;
     $('gFilter').oninput = (e) => { st.filter = e.target.value; st.hits = null; paintTree(); };
     $('gSearch').onkeydown = (e) => { if (e.key === 'Enter') search(e.target.value); else if (e.key === 'Escape') { e.target.value = ''; st.hits = null; paintTree(); } };
+    if (st.view === 'board') return;
     paintTree(); paintFile();
   }
+  // ---------- the project board (.pocnote/board.json, so it travels with the code) ----------
+  async function mountBoard() {
+    const host = $('gBoard'); if (!host) return;
+    host.innerHTML = '<p class="dim" style="padding:16px">Opening the board…</p>';
+    const has = () => st.files.some((f) => f.path === BOARD) || (st.changes[BOARD] && !st.changes[BOARD].deleted);
+    let wt = null;
+    await boards.mount(host, {
+      title: st.name,
+      me: () => prefs.liveName || prefs.ghUser || prefs.glUser || prefs.bbUser || 'Me',
+      files: () => [...new Set([...st.files.map((f) => f.path), ...changed()])],
+      openFile: (p) => { st.view = 'files'; st.open = p; paintRepo(); },
+      load: async () => { if (!has()) return null; try { return JSON.parse(await fileText(BOARD)); } catch { return null; } },
+      save: async (b) => {
+        const text = `${JSON.stringify(b, null, 1)}\n`;
+        if (st.kind === 'l') { const f = localFiles(st.id); f[BOARD] = text; saveLocal(st.id, f); if (!has()) st.files.push({ path: BOARD, sha: BOARD }); return; }
+        if (st.kind === 'm') {
+          clearTimeout(wt); wt = setTimeout(async () => { try { await machineGit(st.aid, 'write', { repo: st.name, path: BOARD, content: text }); const r = await loadBranch(); st.files = r.files; st.mchanged = r.mchanged; refreshBar(); } catch (err) { toast(err.message, 6000); } }, 300);
+          return;
+        }
+        const f = st.files.find((x) => x.path === BOARD);
+        st.changes[BOARD] = { ...(st.changes[BOARD] || {}), content: text, base: f ? f.sha : null, deleted: false }; saveChanges(); refreshBar();
+      },
+    });
+  }
+  const hasTests = () => st.kind !== 'm' && st.files.some((f) => /(^|\/)(test_[^/]*|[^/]*_test)\.py$/.test(f.path));
   function paintTree() {
     const host = $('gList'); if (!host) return;
     if (st.hits) { paintHits(); return; }
@@ -403,8 +438,14 @@ export function makeGit(ui) {
   async function run(path, argStr) {
     if (st.kind === 'l' && ed) { const f = localFiles(st.id); f[path] = ed.getValue(); saveLocal(st.id, f); }
     const e = ext(path); const box = $('gOut'); const pre = $('gOutP'); const fr = $('gOutF');
-    box.hidden = false; box.dataset.ok = ''; pre.textContent = ''; fr.hidden = true; pre.hidden = false;
-    const text = ed && st.open === path ? ed.getValue() : await fileText(path);
+    box.hidden = false; box.dataset.ok = ''; pre.textContent = ''; fr.hidden = true; pre.hidden = false; $('gOutI').innerHTML = '';
+    let text = ed && st.open === path ? ed.getValue() : await fileText(path);
+    if (e === 'html' || e === 'htm') { // bring the page's own CSS and JavaScript files into the preview
+      const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '';
+      const get = async (href) => { const p = (dir + href).replace(/^\.\//, ''); try { return st.files.some((f) => f.path === p) || st.changes[p] ? await fileText(p) : null; } catch { return null; } };
+      for (const m of [...text.matchAll(/<link[^>]+href="([^"]+\.css)"[^>]*>/gi)]) { const css = await get(m[1]); if (css != null) text = text.replace(m[0], `<style>${css}</style>`); }
+      for (const m of [...text.matchAll(/<script[^>]+src="([^"]+\.js)"[^>]*><\/script>/gi)]) { const js = await get(m[1]); if (js != null) text = text.replace(m[0], `<script>${js.replace(/<\/script/gi, '<\\/script')}</script>`); }
+    }
     if (e === 'html' || e === 'htm' || e === 'md') {
       $('gOutT').textContent = `Preview of ${path.split('/').pop()}`; pre.hidden = true; fr.hidden = false;
       fr.innerHTML = '<iframe sandbox="allow-scripts" title="Preview"></iframe>';
@@ -414,7 +455,7 @@ export function makeGit(ui) {
     const args = (argStr || '').match(/"[^"]*"|'[^']*'|\S+/g)?.map((a) => a.replace(/^["']|["']$/g, '')) || [];
     $('gOutT').textContent = `Running ${path.split('/').pop()}…`;
     const btn = $('gRun'); if (btn) btn.disabled = true;
-    const out = (o) => { pre.textContent += o.text || ''; if (o.kind === 'error' && o.text && !o.text.endsWith('\n')) pre.textContent += '\n'; pre.scrollTop = pre.scrollHeight; };
+    const out = (o) => { if (o.kind === 'image' && o.png) { const im = document.createElement('img'); im.src = `data:image/png;base64,${o.png}`; im.alt = 'Chart from the program'; $('gOutI').appendChild(im); return; } pre.textContent += o.text || ''; if (o.kind === 'error' && o.text && !o.text.endsWith('\n')) pre.textContent += '\n'; pre.scrollTop = pre.scrollHeight; };
     let files = null;
     if (st.kind !== 'm' && e === 'py') { // Python in this browser: the project's Python and data files go with it, so imports work
       files = {};
@@ -640,9 +681,18 @@ export function makeGit(ui) {
     try { const r = await gh(`/repos/${st.owner}/${st.name}/merges`, { method: 'POST', body: JSON.stringify({ base: st.branch, head, commit_message: `Merge ${head} into ${st.branch}` }) }); return r === null ? 'nothing' : 'merged'; }
     catch (err) { if (err.status === 409) throw new Error(`${head} and ${st.branch} change the same lines. Merge them on a machine (Repos > On your machines) or on GitHub.`); throw err; }
   }
-  function runTests() {
-    if (st.kind !== 'm') return;
-    const box = $('gOut'); box.hidden = false; $('gOutF').hidden = true; $('gOutP').hidden = false; $('gOutT').textContent = `Tests on ${st.owner}: running…`; const pre = $('gOutP'); pre.textContent = '';
+  async function runTests() {
+    if (st.kind !== 'm') { // Python tests in this browser: unittest finds test_*.py files
+      const runner = 'import sys, unittest\nr = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(unittest.defaultTestLoader.discover(".", pattern="test*.py"))\nprint()\nprint("All tests passed." if r.wasSuccessful() else f"{len(r.failures) + len(r.errors)} test(s) failed.")\nsys.exit(0 if r.wasSuccessful() else 1)\n';
+      const box = $('gOut'); box.hidden = false; $('gOutF').hidden = true; $('gOutP').hidden = false; $('gOutI').innerHTML = ''; $('gOutT').textContent = 'Tests: running…'; const pre = $('gOutP'); pre.textContent = '';
+      const files = { '__pocnote_tests__.py': runner };
+      const want = [...new Set([...st.files.map((f) => f.path), ...changed()])].filter((p) => /\.(py|txt|csv|json)$/i.test(p) && !(st.changes[p] && st.changes[p].deleted)).slice(0, 150);
+      await Promise.all(want.map(async (p) => { try { files[p] = await fileText(p); } catch { /* skip */ } }));
+      let r; try { r = await runFile({ path: '__pocnote_tests__.py', text: runner, ext: 'py', args: [], files, machine: null, out: (o) => { pre.textContent += o.text || ''; pre.scrollTop = pre.scrollHeight; } }); } catch (err) { pre.textContent += err.message; r = { ok: false }; }
+      $('gOutT').textContent = `Tests in this browser: ${r.ok ? 'passed' : 'failed'}`; box.dataset.ok = r.ok ? '1' : '0';
+      return;
+    }
+    const box = $('gOut'); box.hidden = false; $('gOutF').hidden = true; $('gOutP').hidden = false; $('gOutI').innerHTML = ''; $('gOutT').textContent = `Tests on ${st.owner}: running…`; const pre = $('gOutP'); pre.textContent = '';
     const b = $('gTest'); if (b) { b.disabled = true; b.textContent = 'Running…'; }
     machineTests(st.aid, st.name, (o) => { pre.textContent += o.text || ''; pre.scrollTop = pre.scrollHeight; }).then((ok) => {
       $('gOutT').textContent = `Tests on ${st.owner}: ${ok ? 'passed' : 'failed'}`; box.dataset.ok = ok ? '1' : '0';

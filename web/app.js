@@ -3,6 +3,7 @@ import { makeGit } from './git.js';
 import { makeFun, SPRITES } from './fun.js';
 import { makeLive, diff } from './live.js';
 import { makeLearn } from './learn.js';
+import { makeBoard } from './board.js';
 
 {
   // ---------- small helpers ----------
@@ -223,6 +224,7 @@ import { makeLearn } from './learn.js';
     if ((m = h.match(/^local\/([a-z0-9]+)$/))) return { view: 'repo', local: m[1] };
     if ((m = h.match(/^(gl|bb)\/(.+)\/([\w.-]+?)(?:@(.+))?$/))) return { view: 'repo', host: m[1], owner: m[2], name: m[3], branch: m[4] ? decodeURIComponent(m[4]) : '' };
     if (h === 'learn') return { view: 'learn' };
+    if ((m = h.match(/^board\/([a-z0-9]+)$/)) && findProject(m[1])) return { view: 'board', pid: m[1] };
     if ((m = h.match(/^learn\/([\w-]+)$/))) return { view: 'lesson', id: m[1] };
     if ((m = h.match(/^live=([A-HJ-NP-Z2-9]{10})\.([A-Za-z0-9_-]{20,64})$/))) return { view: 'live', code: m[1], key: m[2] };
     if ((m = h.match(/^repo\/([\w.-]+)\/([\w.-]+)(?:@(.+))?$/))) return { view: 'repo', owner: m[1], name: m[2], branch: m[3] ? decodeURIComponent(m[3]) : '' };
@@ -231,7 +233,7 @@ import { makeLearn } from './learn.js';
   const go = (hash) => { if (location.hash.slice(1) === hash) render(); else location.hash = hash; };
   window.addEventListener('hashchange', () => { if (takeConnectLink()) { render(); return; } commitEditor(); openId = pendingOpen; pendingOpen = null; render(); });
   $('back').addEventListener('click', () => {
-    if (route.view === 'notebook') go(`p-${route.pid}`); else if (route.view === 'repo') go('repos'); else go('');
+    if (route.view === 'notebook' || route.view === 'board') go(`p-${route.pid}`); else if (route.view === 'repo') go('repos'); else if (route.view === 'lesson') go('learn'); else go('');
   });
 
   function setTop({ title, back, runtime }) {
@@ -254,6 +256,7 @@ import { makeLearn } from './learn.js';
     else if (route.view === 'project') renderProject();
     else if (route.view === 'live') joinLive(route.code, route.key);
     else if (route.view === 'learn') learn.renderHome();
+    else if (route.view === 'board') renderProjectBoard();
     else if (route.view === 'lesson') learn.renderLesson(route.id);
     else renderNotebook();
   }
@@ -305,6 +308,18 @@ import { makeLearn } from './learn.js';
   }
 
   // ---------- project: notebooks ----------
+  // a Kanban board for a notebook project: kept in the project, cards can link to its notebooks
+  const projectBoards = makeBoard({ esc, toast, openSheet, closeSheet, confirmDlg, ask, md: (t) => DOMPurify.sanitize(marked.parse(t)) });
+  function renderProjectBoard() {
+    const p = findProject(route.pid);
+    setTop({ title: `${p.name} board`, back: p.name }); document.body.classList.add('wide'); actions([]);
+    $('menuBtn').onclick = (e) => showPop(e.currentTarget, [{ label: 'Notebooks in this project', act: () => go(`p-${p.id}`) }]);
+    $('view').innerHTML = '<div class="gboard" id="pBoard"></div>';
+    projectBoards.mount($('pBoard'), { title: p.name, me: () => prefs.liveName || 'Me',
+      files: () => p.notebooks.map((n) => n.name),
+      openFile: (name) => { const n = p.notebooks.find((x) => x.name === name); if (n) go(`n-${p.id}-${n.id}`); else toast('That notebook is not in this project any more.'); },
+      load: async () => p.board || null, save: async (b) => { p.board = b; touch(p); } });
+  }
   function renderProject() {
     const { p } = cur();
     setTop({ title: p.name, back: 'Projects' });
@@ -315,9 +330,9 @@ import { makeLearn } from './learn.js';
       const o = e.target.closest('[data-nb]'); if (o) return go(`n-${o.dataset.nb.split('-')[0]}-${o.dataset.nb.split('-')[1]}`);
       const m = e.target.closest('[data-nbmore]'); if (m) notebookMenu(p, findNotebook(p, m.dataset.nbmore.split('-')[1]), m);
     };
-    actions([{ label: 'Import', act: () => importNotebook(p) }, { label: 'New notebook', icon: ICON.plus, primary: true, act: () => newNotebook(p) }]);
+    actions([{ label: 'Board', act: () => go(`board/${p.id}`) }, { label: 'Import', act: () => importNotebook(p) }, { label: 'New notebook', icon: ICON.plus, primary: true, act: () => newNotebook(p) }]);
     $('menuBtn').onclick = (e) => showPop(e.currentTarget, [
-      { label: 'New notebook', act: () => newNotebook(p) }, { label: 'Import .ipynb', act: () => importNotebook(p) },
+      { label: 'Project board', act: () => go(`board/${p.id}`) }, { label: 'New notebook', act: () => newNotebook(p) }, { label: 'Import .ipynb', act: () => importNotebook(p) },
       { label: 'Rename project', act: async () => { const n = await ask('Rename project', p.name); if (n) { p.name = n; touch(p); render(); } } },
       { label: 'Customise', act: openCustomise }, { sep: true },
       { label: 'Delete project', danger: true, act: () => projectMenu(p, e.currentTarget) },
@@ -477,6 +492,9 @@ import { makeLearn } from './learn.js';
         const b = $(id); if (b && !b.disabled) add(label, () => b.click(), 'Git');
       }
     }
+    if (route.view === 'notebook') add('Project board', () => go(`board/${route.pid}`), 'Go to');
+    if (route.view === 'repo') { const v = document.querySelector('[data-view="board"]'); if (v) add('Board', () => v.click(), 'Go to'); }
+    add('Learn to code', () => go('learn'), 'Go to');
     add('Where code runs (machines, GPUs, the pool)', openCompute, 'Go to');
     add('Notebooks', () => go(''), 'Go to'); add('Repos', () => go('repos'), 'Go to');
     add('Switch the theme', () => $('themeBtn').click(), 'Settings'); add('Customise', openCustomise, 'Settings');

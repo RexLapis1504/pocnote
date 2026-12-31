@@ -65,7 +65,7 @@ with sync_playwright() as p:
 
     # ---------- a project in this browser: plain scripts ----------
     pg.locator(".htabs [data-tab=repos]").click(); pg.wait_for_selector("#newLocal")
-    pg.click("#newLocal"); pg.fill("#dlgIn", "Scripts"); pg.click("#dlgOk"); pg.wait_for_selector(".ged .CodeMirror")
+    pg.click("#newLocal"); pg.click("[data-tpl=blank]"); pg.fill("#dlgIn", "Scripts"); pg.click("#dlgOk"); pg.wait_for_selector(".ged .CodeMirror")
     check("a new project opens main.py", "main.py" in pg.inner_text(".gfhead"))
     t, o = run_file(pg)
     check("Run main.py in the browser, importing helpers.py", "finished" in t and "Hello, pocnote!" in o and "3 x 3 = 9" in o, (t, o))

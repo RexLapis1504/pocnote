@@ -82,6 +82,7 @@ python3 tests/shell_test.py http://127.0.0.1:8091/app.html   # the app inside th
 python3 tests/fake_hosts.py 8103 &
 python3 tests/ide2_test.py http://127.0.0.1:8091/app.html
 python3 tests/learn_content_test.py                          # every lesson's answer passes, no starter does
+python3 tests/board_test.py http://127.0.0.1:8091/app.html    # example projects and the project board (needs fake_github.py)
 ```
 
 ## Privacy

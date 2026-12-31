@@ -155,3 +155,10 @@ On Windows PowerShell, use `npx.cmd`.
 - **AI rules / nxHuman**: repo menu → Add AI rules (nxHuman) runs `npx -y nxhuman` on a machine (in the repo, or in a scratch folder whose `.rules`/`.nxlogs` are added as changes). pocnote's AI adds the project's `.rules`, `AGENTS.md`, `CLAUDE.md` or `.cursorrules` to its instructions for notebooks opened from that project.
 - **Downloads**: the `release` job in `.github/workflows/build.yml` replaces the `latest` GitHub release with fixed names (`pocnote-android.apk`, `pocnote-windows-setup.exe`, `pocnote-windows.msi`, `pocnote-macos.dmg`, `pocnote-linux.AppImage`, `pocnote-linux.deb`); the landing page links to `releases/latest/download/...`.
 - Tests: `tests/ide2_test.py` (42 checks) with `tests/fake_hosts.py` (GitLab and Bitbucket stand-ins on 8103).
+
+## Added on 31 December 2026 (fourth part): example projects and boards
+
+- **Example projects** (`web/templates.js`): New project offers Blank, Data analysis (CSV, averages, a matplotlib chart), To-do app with unit tests, Text adventure (play with Run with arguments), Web page (preview with its CSS and JS inlined), Machine learning from scratch (numpy, feature scaling, train/test split) and C++ contest practice. Each starts with a board that walks through its workflow.
+- **Project board** (`web/board.js`): Kanban columns with work-in-progress limits (over-limit columns are flagged), Jira-style issue keys (`MAR-6`), types (story, task, bug), priorities, story points, assignee, labels, due dates; Basecamp-style to-do checklists and notes; a linked file that opens from the card; filter by text, label or Only mine; drag and drop with mouse or finger (hold briefly on touch screens), plus Status in the card for keyboard and screen-reader use. File projects keep it in `.pocnote/board.json`, so it is committed, pushed and shared like code (browser projects, machine repos, GitHub, GitLab, Bitbucket). Notebook projects keep it in the project (`#board/<pid>`).
+- **Run tests in the browser** for projects with `test_*.py` files (unittest discovery in Pyodide). Charts from Run file appear under the output.
+- Tests: `tests/board_test.py` (24 checks).
