@@ -6,6 +6,7 @@
 import { HOSTS, makeHost } from './hosts.js';
 import { makeBoard } from './board.js';
 import { TEMPLATES } from './templates.js';
+import { parseRules, resolveUnknown, reopen, logLine, appendLog, parseLogs, starterRules, promptRules } from './rules.js';
 
 export function makeGit(ui) {
   const { $, esc, toast, ask, confirmDlg, setTop, actions, go, store, prefs, savePrefs, showPop, loadScript, ICON, DEVICE, fmtAgo, openAsNotebook, machines, machineGit, machineTests, openSheet, closeSheet, runFile } = ui;
@@ -219,9 +220,9 @@ export function makeGit(ui) {
     }
     setTop({ title: st.name, back: 'Repos' }); document.body.classList.add('wide');
     const common = [{ label: 'New file', act: newFile }, { label: 'Search in files', act: () => { $('gSearch') && $('gSearch').focus(); } }];
-    const rules = st.kind === 'l' ? [] : [{ label: 'Add AI rules (nxHuman)', act: addRules }];
+    const rules = [{ label: 'AI rules…', act: openRules }];
     $('menuBtn').onclick = (e) => showPop(e.currentTarget, st.kind === 'l' ? [...common,
-      { label: 'Rename project', act: renameLocal }, { label: 'Download all files', act: downloadLocal }, { sep: true }, { label: 'Delete project', danger: true, act: deleteLocal }]
+      ...rules, { label: 'Rename project', act: renameLocal }, { label: 'Download all files', act: downloadLocal }, { sep: true }, { label: 'Delete project', danger: true, act: deleteLocal }]
       : st.kind === 'm' ? [...common, { label: 'New branch from here', act: newBranch }, { label: 'Merge a branch into this one', act: mergeInto },
         { label: 'Run tests', act: runTests }, { label: 'History', act: showLog }, ...rules] : [
         ...common, { label: 'New branch from here', act: newBranch },
@@ -602,34 +603,100 @@ export function makeGit(ui) {
   }
 
   // ---------- AI rules (nxHuman by Prajjwal Datir) ----------
-  async function addRules() {
+  const hasFile = (p) => st.files.some((f) => f.path === p) || !!(st.changes[p] && !st.changes[p].deleted);
+  async function writeText(path, text) { // the same three ways the board saves
+    if (st.kind === 'l') { const f = localFiles(st.id); f[path] = text; saveLocal(st.id, f); if (!st.files.some((x) => x.path === path)) st.files.push({ path, sha: path }); return; }
+    if (st.kind === 'm') { await machineGit(st.aid, 'write', { repo: st.name, path, content: text }); const r = await loadBranch(); st.files = r.files; st.mchanged = r.mchanged; refreshBar(); return; }
+    const f = st.files.find((x) => x.path === path);
+    st.changes[path] = { ...(st.changes[path] || {}), content: text, base: f ? f.sha : null, deleted: false }; saveChanges(); refreshBar();
+  }
+  const by = () => (prefs.liveName ? ` (by ${prefs.liveName})` : '');
+  async function addRules(stack) {
     const ms = machines().filter((m) => m.online !== false);
     if (st.kind === 'm') {
       toast(`Running nxHuman on ${st.owner}…`, 3000);
-      try { await machineGit(st.aid, 'nxhuman', { repo: st.name }); Object.assign(st, await loadBranch()); st.open = '.rules'; paintRepo(); toast('Added .rules and .nxlogs. AI tools (and pocnote’s AI) now follow these rules here. Commit & push to share them.', 7000); }
-      catch (err) { toast(err.message, 8000); }
-      return;
+      try { await machineGit(st.aid, 'nxhuman', { repo: st.name, stack }); Object.assign(st, await loadBranch()); paintRepo(); toast('Added .rules and .nxlogs. Commit & push to share them.', 6000); return true; }
+      catch (err) { toast(err.message, 8000); return false; }
     }
-    if (!ms.length) { toast('nxHuman runs with Node.js on one of your machines. Add a machine under Where code runs, then try again.', 7000); return; }
+    if (!ms.length) { toast('nxHuman runs with Node.js on one of your machines. Add a machine, or start simple rules here instead.', 7000); return false; }
     const m = ms.find((x) => (x.langs || []).includes('node')) || ms[0];
     toast(`Running nxHuman on ${m.host}…`, 3000);
     try {
-      const r = await machineGit(m.aid, 'nxhuman', {});
+      const r = await machineGit(m.aid, 'nxhuman', { stack });
       for (const [p, t] of Object.entries(r.files)) {
-        if (st.files.some((x) => x.path === p) && p === '.rules' && !(await confirmDlg('Replace .rules?', 'This repository already has a .rules file. Replace it with the one from nxHuman?', 'Replace'))) continue;
-        const f = st.files.find((x) => x.path === p); st.changes[p] = { content: t, base: f ? f.sha : null, deleted: false };
+        if (hasFile(p) && p === '.rules' && !(await confirmDlg('Replace .rules?', 'This repository already has a .rules file. Replace it with the one from nxHuman?', 'Replace'))) continue;
+        if (p === '.nxlogs' && hasFile(p)) continue; // keep the decisions already logged
+        await writeText(p, t);
       }
-      saveChanges(); st.open = '.rules'; paintRepo(); toast('Added .rules and .nxlogs as changes. Commit & push to share them.', 6000);
-    } catch (err) { toast(err.message, 8000); }
+      paintRepo(); toast(st.kind === 'l' ? 'Added .rules and .nxlogs.' : 'Added .rules and .nxlogs as changes. Commit & push to share them.', 6000); return true;
+    } catch (err) { toast(err.message, 8000); return false; }
+  }
+  // The AI rules panel: settle open decisions, log new ones, and see what was decided.
+  async function openRules() {
+    const rules = hasFile('.rules') ? await fileText('.rules') : '';
+    const logs = hasFile('.nxlogs') ? await fileText('.nxlogs') : '';
+    const info = parseRules(rules); const log = parseLogs(logs).filter((e) => !['INIT', 'CONTEXT'].includes(e.cat)).slice(-8).reverse();
+    const intro = `<p class="hint">These files tell AI helpers, pocnote's own AI included, how to work in <b>${esc(st.name)}</b>: <code>.rules</code> holds the principles and open decisions, <code>.nxlogs</code> remembers what was decided. Made with <a href="https://github.com/PrajjwalDatir/nxhuman" target="_blank" rel="noopener">nxHuman</a> by Prajjwal Datir.</p>`;
+    if (!rules) {
+      openSheet(`<h2>AI rules</h2>${intro}
+        <div class="set"><span>Kind of project</span><span class="seg" role="group" id="rStack">${[['python', 'Python'], ['nextjs', 'Next.js'], ['web', 'Web'], ['other', 'Other']].map(([v, n], i) => `<button data-v="${v}" aria-pressed="${i === 0}">${n}</button>`).join('')}</span></div>
+        <button class="btn primary wide" id="rNx">Add nxHuman rules (runs on your machine)</button>
+        <button class="btn wide" id="rStart">Start simple rules here</button>
+        <p class="hint">nxHuman writes the full rules and needs Node.js on one of your machines. The simple rules use the same format, so you can switch later.</p>`, (p) => {
+        let stack = 'python';
+        p.querySelectorAll('#rStack [data-v]').forEach((b) => b.onclick = () => { stack = b.dataset.v; p.querySelectorAll('#rStack [data-v]').forEach((x) => x.setAttribute('aria-pressed', x === b)); });
+        p.querySelector('#rNx').onclick = async () => { closeSheet(); if (await addRules(['python', 'nextjs'].includes(stack) ? stack : undefined)) openRules(); };
+        p.querySelector('#rStart').onclick = async () => {
+          try { await writeText('.rules', starterRules(st.name, stack)); if (!hasFile('.nxlogs')) await writeText('.nxlogs', appendLog('', logLine('INIT', `rules started in pocnote (${stack})`))); paintRepo(); openRules(); toast(st.kind === 'l' || st.kind === 'm' ? 'Added .rules and .nxlogs.' : 'Added .rules and .nxlogs as changes. Commit & push to share them.', 5000); }
+          catch (err) { toast(err.message, 6000); }
+        };
+      });
+      return;
+    }
+    openSheet(`<h2>AI rules</h2>${intro}
+      <h3>Open decisions ${info.open.length ? `<small class="soft">${info.open.length}</small>` : ''}</h3>
+      ${info.open.length ? info.open.map((u, i) => `<div class="rdec"><b>${esc(u.label)}</b><div class="rchips">${u.options.map((o) => `<button class="chipbtn" data-u="${i}" data-o="${esc(o)}">${esc(o)}</button>`).join('')}<button class="chipbtn" data-u="${i}" data-other>Other…</button></div></div>`).join('')
+        : `<p class="hint">${info.hasSection ? 'Everything is decided. 🎉' : 'This .rules file has no UNKNOWNS section.'}</p>`}
+      ${info.decided.length ? `<h3>Decided</h3><ul class="list rdone">${info.decided.map((d, i) => `<li><span class="grow"><b>${esc(d.label)}</b>: ${esc(d.value)} <small class="soft">${esc(d.on)}</small></span><button class="linkbtn" data-reopen="${i}">Change</button></li>`).join('')}</ul>` : ''}
+      <h3>Log a decision</h3>
+      <div class="rlog"><input id="rCat" list="rCats" placeholder="Topic, e.g. Database" maxlength="40"><datalist id="rCats">${[...info.open, ...info.decided].map((x) => `<option value="${esc(x.label)}">`).join('')}<option value="Architecture"><option value="Testing"><option value="Style"></datalist>
+        <input id="rWhat" placeholder="What was decided" maxlength="160"><input id="rWhy" placeholder="Why (optional)" maxlength="200"><button class="btn" id="rAdd">Log it</button></div>
+      <h3>Recent decisions</h3>${log.length ? `<ul class="list rlist">${log.map((e) => `<li><small class="soft">${esc(e.at.slice(0, 10))} · ${esc(e.cat)}</small><span>${esc(e.text)}</span></li>`).join('')}</ul>` : '<p class="hint">Nothing logged yet.</p>'}
+      <div class="prow"><button class="btn" id="rOpen">Open .rules</button><button class="btn" id="rOpenLog">Open .nxlogs</button></div>`, (p) => {
+      const settle = async (u, choice) => {
+        try {
+          await writeText('.rules', resolveUnknown(await fileText('.rules'), u.label, choice));
+          await writeText('.nxlogs', appendLog(hasFile('.nxlogs') ? await fileText('.nxlogs') : '', logLine(u.label, `${choice} -> selected`, `(pocnote${by()})`)));
+          toast(`${u.label}: ${choice}. Logged in .nxlogs.`); openRules();
+        } catch (err) { toast(err.message, 6000); }
+      };
+      p.querySelectorAll('[data-u]').forEach((b) => b.onclick = async () => {
+        const u = info.open[Number(b.dataset.u)];
+        const choice = b.hasAttribute('data-other') ? await ask(u.label, '', 'Decide', 'Your choice') : b.dataset.o;
+        if (choice) settle(u, choice); else openRules();
+      });
+      p.querySelectorAll('[data-reopen]').forEach((b) => b.onclick = async () => {
+        const d = info.decided[Number(b.dataset.reopen)];
+        try { await writeText('.rules', reopen(await fileText('.rules'), d.label, [d.value])); await writeText('.nxlogs', appendLog(await fileText('.nxlogs'), logLine(d.label, `${d.value} -> reopened`, `(pocnote${by()})`))); openRules(); } catch (err) { toast(err.message, 6000); }
+      });
+      p.querySelector('#rAdd').onclick = async () => {
+        const cat = p.querySelector('#rCat').value.trim(); const what = p.querySelector('#rWhat').value.trim();
+        if (!cat || !what) { toast('Write a topic and what was decided.'); return; }
+        try { await writeText('.nxlogs', appendLog(hasFile('.nxlogs') ? await fileText('.nxlogs') : '', logLine(cat, what, p.querySelector('#rWhy').value.trim() + by()))); toast('Logged in .nxlogs.'); openRules(); } catch (err) { toast(err.message, 6000); }
+      };
+      p.querySelector('#rOpen').onclick = () => { closeSheet(); st.view = 'files'; st.open = '.rules'; paintRepo(); };
+      p.querySelector('#rOpenLog').onclick = () => { closeSheet(); st.view = 'files'; st.open = '.nxlogs'; paintRepo(); };
+    });
   }
   // The project's AI rules, for pocnote's own AI: .rules (nxHuman), AGENTS.md, CLAUDE.md or .cursorrules.
   async function rulesFor(link) {
     const names = ['.rules', 'AGENTS.md', 'CLAUDE.md', '.cursorrules'];
     try {
-      if (link.local) { const f = localFiles(link.local); const n = names.find((x) => f[x]); return n ? { name: n, text: f[n] } : null; }
-      if (link.aid) { for (const n of names) { try { const r = await machineGit(link.aid, 'read', { repo: link.name, path: n }); if (r.text) return { name: n, text: r.text }; } catch { /* not there */ } } return null; }
+      const withLogs = async (n, text, readLogs) => (n === '.rules' ? { name: n, text: promptRules(text, await readLogs().catch(() => ''), 4000) } : { name: n, text });
+      if (link.local) { const f = localFiles(link.local); const n = names.find((x) => f[x]); return n ? withLogs(n, f[n], async () => f['.nxlogs'] || '') : null; }
+      if (link.aid) { for (const n of names) { try { const r = await machineGit(link.aid, 'read', { repo: link.name, path: n }); if (r.text) return withLogs(n, r.text, async () => (await machineGit(link.aid, 'read', { repo: link.name, path: '.nxlogs' })).text || ''); } catch { /* not there */ } } return null; }
       if (st && st.owner === link.owner && st.name === link.name && BROWSER.has(st.kind)) {
-        for (const n of names) { if (st.files.some((x) => x.path === n) || (st.changes[n] && !st.changes[n].deleted)) return { name: n, text: await fileText(n) }; }
+        for (const n of names) { if (hasFile(n)) return withLogs(n, await fileText(n), async () => (hasFile('.nxlogs') ? fileText('.nxlogs') : '')); }
       }
     } catch { /* no rules */ }
     return null;

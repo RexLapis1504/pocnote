@@ -21,6 +21,8 @@ export function makeLive(ui) {
   const sessions = new Map(); // notebook id -> session
 
   const me = () => {
+    const u = ui.member && ui.member();
+    if (u) return { name: u.name, color: u.color, handle: u.handle };
     if (!prefs.liveName) { prefs.liveName = `${NAMES[Math.floor(Math.random() * NAMES.length)]} ${10 + Math.floor(Math.random() * 90)}`; savePrefs(); }
     if (!prefs.liveColor) { prefs.liveColor = COLORS[Math.floor(Math.random() * COLORS.length)]; savePrefs(); }
     return { name: prefs.liveName, color: prefs.liveColor };
@@ -48,14 +50,19 @@ export function makeLive(ui) {
   function cellMap(c) {
     const m = new Y.Map(); m.set('id', c.id); m.set('type', c.type); const t = new Y.Text(); t.insert(0, c.src || ''); m.set('src', t); return m;
   }
-  function connect(s) {
+  // What a peer says about itself, unless the relay vouched for a signed-in member's name.
+  const who = (s, id, w) => { const p = s.peers.get(id) || {}; s.peers.set(id, p.verified ? { ...w, ...p } : { ...p, ...w }); };
+  async function connect(s) {
     let ws;
-    try { ws = new WebSocket(`${RELAY.replace(/^http/, 'ws')}/link?role=peer&code=${s.code}&key=${encodeURIComponent(s.key)}`); } catch { toast('Cannot reach the pocnote relay.'); return; }
+    const mt = ui.wsTicket ? await ui.wsTicket().catch(() => null) : null;
+    if (s.closed) return;
+    try { ws = new WebSocket(`${RELAY.replace(/^http/, 'ws')}/link?role=peer&code=${s.code}&key=${encodeURIComponent(s.key)}${mt ? `&mt=${encodeURIComponent(mt)}` : ''}`); } catch { toast('Cannot reach the pocnote relay.'); return; }
     s.ws = ws;
     ws.onmessage = (e) => {
       let m; try { m = JSON.parse(e.data); } catch { return; }
       if (m.t === 'welcome') {
-        s.you = m.you; s.tries = 0;
+        s.you = m.you; s.tries = 0; s.verified = !!m.member;
+        for (const [id, mem] of Object.entries(m.members || {})) s.peers.set(id, { ...mem, verified: true });
         // ask everyone for what we miss, and tell them who we are
         send({ t: 'sv', sv: b64(Y.encodeStateVector(s.doc)), who: me() });
         if (!m.peers.length && !s.synced) { // nobody else is here: this notebook is the starting point
@@ -64,19 +71,19 @@ export function makeLive(ui) {
         }
         ui.onPeers(s);
       } else if (m.t === 'peer') {
-        if (m.on) { s.peers.set(m.id, { name: '…', color: '#888' }); send({ t: 'sv', sv: b64(Y.encodeStateVector(s.doc)), who: me() }, m.id); }
+        if (m.on) { s.peers.set(m.id, m.member ? { ...m.member, verified: true } : { name: '…', color: '#888' }); send({ t: 'sv', sv: b64(Y.encodeStateVector(s.doc)), who: me() }, m.id); }
         else { s.peers.delete(m.id); ui.onCursor(s); }
         ui.onPeers(s);
       } else if (m.t === 'sv') {
-        if (m.who) s.peers.set(m.from, { ...(s.peers.get(m.from) || {}), ...m.who });
+        if (m.who) who(s, m.from, m.who);
         send({ t: 'up', u: b64(Y.encodeStateAsUpdate(s.doc, unb64(m.sv))), who: me() }, m.from);
         ui.onPeers(s);
       } else if (m.t === 'up') {
-        if (m.who) s.peers.set(m.from, { ...(s.peers.get(m.from) || {}), ...m.who });
+        if (m.who) who(s, m.from, m.who);
         Y.applyUpdate(s.doc, unb64(m.u), 'remote');
         if (!s.synced) { s.synced = true; ui.onRemote(s); ui.onPeers(s); }
       } else if (m.t === 'cur') {
-        const p = s.peers.get(m.from) || {}; p.cell = m.cell; p.pos = m.pos; if (m.who) Object.assign(p, m.who); s.peers.set(m.from, p); ui.onCursor(s);
+        if (m.who) who(s, m.from, m.who); const p = s.peers.get(m.from) || {}; p.cell = m.cell; p.pos = m.pos; s.peers.set(m.from, p); ui.onCursor(s);
       }
     };
     ws.onclose = (e) => {

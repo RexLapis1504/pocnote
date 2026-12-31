@@ -5,7 +5,11 @@
 //            never see each other's traffic. Nothing is stored except the room's key.
 // 2. /kaggle Passes a few Kaggle API calls through with the user's own Kaggle token.
 // 3. /colab  Passes Colab API calls through with the user's own Google sign-in.
-// Tokens travel in each request and are never stored or logged.
+// 4. /auth, /me, /leaderboard  Member accounts (see accounts.js): unique @handles, passkeys,
+//            GitHub and Google sign-in, synced progress and the challenge leaderboard.
+// Kaggle and Colab tokens travel in each request and are never stored or logged.
+import { Accounts } from './accounts.js';
+export { Accounts };
 
 const KAGGLE_CALLS = new Set([
   'kernels.KernelsApiService/SaveKernel',
@@ -35,6 +39,9 @@ const cors = (origin) => ({
   'Access-Control-Max-Age': '86400',
   Vary: 'Origin',
 });
+const corsAll = (origin) => ({ ...cors(origin), 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, OPTIONS' });
+const ACCOUNT_ROUTES = /^\/(auth\/(providers|handle|passkey\/(register|add|login)\/(start|finish)|recovery|recovery\/new|device\/(start|claim)|ticket|wsticket|logout)|me|me\/data\/[a-z]+|me\/stats|leaderboard)$/;
+const accounts = (env) => env.ACCOUNTS.get(env.ACCOUNTS.idFromName('all'));
 const json = (obj, status, headers = {}) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json', ...headers } });
 
 async function pass(request, upstream, origin, extraHeaders) {
@@ -61,7 +68,28 @@ export default {
       if (!CODE_RE.test(code) || (role !== 'agent' && role !== 'app' && role !== 'peer')) return new Response('Bad pairing code.', { status: 400 });
       if ((role === 'app' || role === 'peer') && !allowedOrigin(origin, env)) return new Response('Not allowed from this site.', { status: 403 });
       const id = env.ROOMS.idFromName(code);
-      return env.ROOMS.get(id).fetch(request);
+      const headers = new Headers(request.headers); headers.delete('X-Pocnote-Member');
+      const mt = url.searchParams.get('mt');
+      if (role === 'peer' && mt && env.ACCOUNTS) { // a signed-in member: the relay vouches for their name
+        const r = await (await accounts(env).fetch(`https://accounts/internal/wsticket?t=${encodeURIComponent(mt)}`)).json();
+        if (r.user) headers.set('X-Pocnote-Member', JSON.stringify(r.user));
+      }
+      return env.ROOMS.get(id).fetch(new Request(request, { headers }));
+    }
+
+    // GitHub and Google send the browser here, so these two have no Origin header.
+    const oauth = url.pathname.match(/^\/auth\/(github|google)\/(start|callback)$/);
+    if (oauth && request.method === 'GET' && env.ACCOUNTS) {
+      if (oauth[2] === 'start' && !allowedOrigin(url.searchParams.get('origin') || '', env)) return json({ error: 'Not allowed from this site.' }, 403);
+      return accounts(env).fetch(request);
+    }
+    if (ACCOUNT_ROUTES.test(url.pathname) && env.ACCOUNTS) {
+      if (!allowedOrigin(origin, env)) return json({ error: 'Not allowed from this site.' }, 403);
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsAll(origin) });
+      const headers = new Headers(request.headers); headers.set('X-App-Origin', origin);
+      const res = await accounts(env).fetch(new Request(request, { headers }));
+      const out = new Response(res.body, res); for (const [k, v] of Object.entries(corsAll(origin))) out.headers.set(k, v);
+      return out;
     }
 
     if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'pocnote-relay' }, 200);
@@ -125,11 +153,13 @@ export class Room {
       if (!saved) await this.state.storage.put('key', key);
       if (this.sockets('peer').length >= 16) return new Response('This live session is full (16 people).', { status: 429 });
       const pid = crypto.randomUUID().slice(0, 8);
-      const peers = this.sockets('peer').map((s) => (s.deserializeAttachment() || {}).id).filter(Boolean);
+      let member = null; try { member = JSON.parse(request.headers.get('X-Pocnote-Member') || 'null'); } catch { member = null; }
+      const others = this.sockets('peer').map((s) => s.deserializeAttachment() || {}).filter((a) => a.id);
+      const peers = others.map((a) => a.id); const members = Object.fromEntries(others.filter((a) => a.member).map((a) => [a.id, a.member]));
       this.state.acceptWebSocket(server, ['peer', `peer:${pid}`]);
-      server.serializeAttachment({ role: 'peer', id: pid });
-      queueMicrotask(() => this.send(server, { t: 'welcome', you: pid, peers }));
-      for (const p of this.sockets('peer')) if (p !== server) this.send(p, { t: 'peer', on: true, id: pid });
+      server.serializeAttachment({ role: 'peer', id: pid, member });
+      queueMicrotask(() => this.send(server, { t: 'welcome', you: pid, peers, members, member }));
+      for (const p of this.sockets('peer')) if (p !== server) this.send(p, { t: 'peer', on: true, id: pid, member });
     } else {
       if (this.sockets('app').length >= 8) return new Response('Too many devices on this code.', { status: 429 });
       const appId = crypto.randomUUID().slice(0, 8);

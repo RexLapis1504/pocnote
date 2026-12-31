@@ -394,6 +394,162 @@ assert list((P.ravel() > 0.5).astype(int)) == [0, 1, 1, 0], "The network does no
         explain: 'That gap is overfitting. Always keep some examples aside (a test set) that the model never trains on, and judge it by those.' },
     ],
   },
+  {
+    id: 'dl', title: 'Deep Learning', who: 'After AI from Scratch · numpy, step by step', color: '#0c8599', icon: 'dl',
+    blurb: 'Activations, softmax, cross-entropy, backpropagation, gradient checks, mini-batches, Adam, dropout, a pattern classifier, convolution and attention.',
+    lessons: [
+      { id: 'n1', kind: 'code', title: 'Activations', xp: 20,
+        text: 'A neuron adds up its weighted inputs, then passes the total through an **activation**. Without one, a stack of layers is still just one straight line.\n\n- **ReLU**: `max(0, z)`. Fast and the usual choice for hidden layers.\n- **Sigmoid**: `1 / (1 + e^-z)`, squashes any number into 0 to 1.',
+        task: 'Write `relu(z)` and `sigmoid(z)` for numpy arrays (no Python loops).',
+        starter: 'import numpy as np\n\ndef relu(z):\n    return z\n\ndef sigmoid(z):\n    return z\n\nz = np.array([-2.0, 0.0, 3.0])\nprint(relu(z), sigmoid(z).round(3))\n',
+        solution: 'import numpy as np\n\ndef relu(z):\n    return np.maximum(0, z)\n\ndef sigmoid(z):\n    return 1 / (1 + np.exp(-z))\n\nz = np.array([-2.0, 0.0, 3.0])\nprint(relu(z), sigmoid(z).round(3))\n',
+        check: R`z = np.array([-2.0, 0.0, 3.0])
+assert np.allclose(relu(z), [0, 0, 3]), f"relu({z.tolist()}) gave {relu(z)}. Negative numbers should become 0."
+assert np.allclose(sigmoid(np.array([0.0])), [0.5]), "sigmoid(0) should be 0.5."
+assert np.allclose(sigmoid(z), [0.1192, 0.5, 0.9526], atol=1e-3), f"sigmoid gave {sigmoid(z)}."`,
+        hint: '`np.maximum(0, z)` works element by element. `np.exp(-z)` too.' },
+      { id: 'n2', kind: 'code', title: 'Softmax', xp: 25,
+        text: 'A classifier gives a **score** (logit) per class. **Softmax** turns scores into probabilities that add up to 1: `e^z / sum(e^z)`.\n\nBig scores like 1000 make `e^z` overflow. Subtracting the largest score first gives the same answer safely.',
+        task: 'Write `softmax(z)` for a 2-D array: one row per example. Subtract each row\'s max first.',
+        starter: 'import numpy as np\n\ndef softmax(z):\n    e = np.exp(z)\n    return e / e.sum()\n\nprint(softmax(np.array([[1.0, 2.0, 3.0]])).round(3))\n',
+        solution: 'import numpy as np\n\ndef softmax(z):\n    z = z - z.max(axis=1, keepdims=True)\n    e = np.exp(z)\n    return e / e.sum(axis=1, keepdims=True)\n\nprint(softmax(np.array([[1.0, 2.0, 3.0]])).round(3))\n',
+        check: R`import warnings
+warnings.simplefilter("ignore")
+p = softmax(np.array([[1.0, 2.0, 3.0], [0.0, 0.0, 0.0]]))
+assert np.allclose(p.sum(axis=1), [1, 1]), f"Each row should add up to 1, got {p.sum(axis=1)}. Sum along axis=1 with keepdims=True."
+assert np.allclose(p[0], [0.0900, 0.2447, 0.6652], atol=1e-3), f"Row 0 gave {p[0]}."
+big = softmax(np.array([[1000.0, 1001.0]]))
+assert np.all(np.isfinite(big)) and np.allclose(big, [[0.2689, 0.7311]], atol=1e-3), "Scores of 1000 overflowed. Subtract each row's max before np.exp."`,
+        hint: '`z.max(axis=1, keepdims=True)` keeps the shape so it subtracts row by row. Do the same with `sum`.' },
+      { id: 'n3', kind: 'code', title: 'Cross-entropy loss', xp: 25,
+        text: '**Cross-entropy** measures how surprised the model is by the right answer: `-log(probability it gave the right class)`, averaged over examples. Sure and right: loss near 0. Sure and wrong: huge loss.',
+        task: 'Write `cross_entropy(P, y)`: `P` is probabilities (rows), `y` holds the right class of each row.',
+        starter: 'import numpy as np\n\ndef cross_entropy(P, y):\n    return 0.0\n\nP = np.array([[0.7, 0.2, 0.1], [0.1, 0.1, 0.8]])\ny = np.array([0, 2])\nprint(cross_entropy(P, y))\n',
+        solution: 'import numpy as np\n\ndef cross_entropy(P, y):\n    picked = P[np.arange(len(y)), y]\n    return float(-np.log(picked + 1e-12).mean())\n\nP = np.array([[0.7, 0.2, 0.1], [0.1, 0.1, 0.8]])\ny = np.array([0, 2])\nprint(cross_entropy(P, y))\n',
+        check: R`P = np.array([[0.7, 0.2, 0.1], [0.1, 0.1, 0.8]])
+v = cross_entropy(P, np.array([0, 2]))
+assert abs(v - 0.2899) < 1e-3, f"Got {v}; expected about 0.290, the mean of -log(0.7) and -log(0.8)."
+assert cross_entropy(np.array([[1.0, 0.0]]), np.array([0])) < 1e-6, "A sure, right answer should cost about 0."
+assert cross_entropy(np.array([[0.01, 0.99]]), np.array([0])) > 4, "A sure, wrong answer should cost a lot."`,
+        hint: '`P[np.arange(len(y)), y]` picks the right-class probability from each row.' },
+      { id: 'n4', kind: 'code', title: 'Check a gradient by nudging', xp: 30,
+        text: 'Backpropagation code is easy to get wrong. The test: nudge one input by a tiny `eps` up and down and see how the output moves:\n\n`(f(x + eps) - f(x - eps)) / (2 * eps)`\n\nIf this matches your formula, your gradient is right.',
+        task: 'Write `numeric_grad(f, x)`: the gradient of a function `f(array) -> number`, one entry at a time.',
+        starter: 'import numpy as np\n\ndef numeric_grad(f, x, eps=1e-5):\n    g = np.zeros_like(x)\n    return g\n\nf = lambda v: float((v ** 2).sum())\nprint(numeric_grad(f, np.array([1.0, -2.0, 3.0])))   # should be 2x\n',
+        solution: 'import numpy as np\n\ndef numeric_grad(f, x, eps=1e-5):\n    g = np.zeros_like(x)\n    for i in range(x.size):\n        old = x.flat[i]\n        x.flat[i] = old + eps\n        up = f(x)\n        x.flat[i] = old - eps\n        down = f(x)\n        x.flat[i] = old\n        g.flat[i] = (up - down) / (2 * eps)\n    return g\n\nf = lambda v: float((v ** 2).sum())\nprint(numeric_grad(f, np.array([1.0, -2.0, 3.0])))\n',
+        check: R`x = np.array([1.0, -2.0, 3.0])
+g = numeric_grad(lambda v: float((v ** 2).sum()), x)
+assert np.allclose(g, [2, -4, 6], atol=1e-4), f"Got {g}; the gradient of sum(x²) is 2x."
+assert np.allclose(x, [1, -2, 3]), "Put each number back after nudging it."
+M = np.array([[1.0, 2.0], [3.0, 4.0]])
+assert np.allclose(numeric_grad(lambda m: float(np.sin(m).sum()), M), np.cos(M), atol=1e-4), "It should work for 2-D arrays too: use x.flat[i]."`,
+        hint: 'Loop `for i in range(x.size)`, change `x.flat[i]`, call `f`, and restore the old value.' },
+      { id: 'n5', kind: 'code', title: 'Backprop through a layer', xp: 35,
+        text: 'A **dense layer** computes `Y = X @ W + b`. Going backwards, given `dY` (how the loss changes with Y):\n\n- `dW = X.T @ dY`\n- `db = dY.sum(axis=0)`\n- `dX = dY @ W.T` (passed on to the layer before)',
+        task: 'Finish `backward` so its gradients match the numeric check.',
+        starter: 'import numpy as np\n\ndef forward(X, W, b):\n    return X @ W + b\n\ndef backward(X, W, dY):\n    dX = np.zeros_like(X)\n    dW = np.zeros_like(W)\n    db = np.zeros(W.shape[1])\n    return dX, dW, db\n',
+        solution: 'import numpy as np\n\ndef forward(X, W, b):\n    return X @ W + b\n\ndef backward(X, W, dY):\n    dX = dY @ W.T\n    dW = X.T @ dY\n    db = dY.sum(axis=0)\n    return dX, dW, db\n',
+        check: R`rng = np.random.default_rng(0)
+X, W, b = rng.normal(size=(5, 3)), rng.normal(size=(3, 4)), rng.normal(size=4)
+T = rng.normal(size=(5, 4))
+loss = lambda X_, W_, b_: float(((forward(X_, W_, b_) - T) ** 2).sum())
+dY = 2 * (forward(X, W, b) - T)
+dX, dW, db = backward(X, W, dY)
+def num(f, a):
+    g = np.zeros_like(a)
+    for i in range(a.size):
+        o = a.flat[i]; a.flat[i] = o + 1e-5; u = f(); a.flat[i] = o - 1e-5; d = f(); a.flat[i] = o; g.flat[i] = (u - d) / 2e-5
+    return g
+assert np.allclose(dW, num(lambda: loss(X, W, b), W), atol=1e-4), "dW is wrong: it should be X.T @ dY."
+assert np.allclose(db, num(lambda: loss(X, W, b), b), atol=1e-4), "db is wrong: add dY up over the examples (axis=0)."
+assert np.allclose(dX, num(lambda: loss(X, W, b), X), atol=1e-4), "dX is wrong: it should be dY @ W.T."`,
+        hint: 'Shapes guide you: dW has W\'s shape (inputs × outputs), so `X.T @ dY`.' },
+      { id: 'n6', kind: 'code', title: 'Softmax meets cross-entropy', xp: 30,
+        text: 'Put softmax and cross-entropy together and the gradient of the loss with respect to the scores is beautifully simple:\n\n`dZ = (P - onehot(y)) / N`\n\nwhere `onehot(y)` has a 1 in the right class of each row.',
+        task: 'Write `grad_logits(Z, y)` that returns `dZ`.',
+        starter: 'import numpy as np\n\ndef softmax(z):\n    z = z - z.max(axis=1, keepdims=True)\n    e = np.exp(z)\n    return e / e.sum(axis=1, keepdims=True)\n\ndef grad_logits(Z, y):\n    return np.zeros_like(Z)\n',
+        solution: 'import numpy as np\n\ndef softmax(z):\n    z = z - z.max(axis=1, keepdims=True)\n    e = np.exp(z)\n    return e / e.sum(axis=1, keepdims=True)\n\ndef grad_logits(Z, y):\n    P = softmax(Z)\n    P[np.arange(len(y)), y] -= 1\n    return P / len(y)\n',
+        check: R`rng = np.random.default_rng(3)
+Z = rng.normal(size=(4, 3)); y = np.array([0, 2, 1, 2])
+loss = lambda: float(-np.log(softmax(Z)[np.arange(4), y]).mean())
+num = np.zeros_like(Z)
+for i in range(Z.size):
+    o = Z.flat[i]; Z.flat[i] = o + 1e-5; u = loss(); Z.flat[i] = o - 1e-5; d = loss(); Z.flat[i] = o; num.flat[i] = (u - d) / 2e-5
+assert np.allclose(grad_logits(Z.copy(), y), num, atol=1e-5), "dZ should be (softmax(Z) - onehot) / N."`,
+        hint: 'Start from `P = softmax(Z)`, subtract 1 at `P[np.arange(len(y)), y]`, then divide by the number of rows.' },
+      { id: 'n7', kind: 'code', title: 'Mini-batch training', xp: 40,
+        text: 'Real datasets are too big to use all at once. **Mini-batch SGD** shuffles the data each epoch and updates the weights after every small batch. It is faster and the noise even helps.',
+        task: 'Finish the batch loop: take `Xb, yb` from the shuffled order, then step `W` and `b`. Reach 95% accuracy on the two clouds of points.',
+        starter: 'import numpy as np\nrng = np.random.default_rng(0)\nX = np.vstack([rng.normal(-2, 1, (200, 2)), rng.normal(2, 1, (200, 2))])\ny = np.array([0] * 200 + [1] * 200)\n\ndef softmax(z):\n    z = z - z.max(axis=1, keepdims=True)\n    e = np.exp(z)\n    return e / e.sum(axis=1, keepdims=True)\n\nW, b, lr, batch = np.zeros((2, 2)), np.zeros(2), 0.5, 32\nfor epoch in range(20):\n    order = rng.permutation(len(X))\n    for start in range(0, len(X), batch):\n        idx = order[start:start + batch]\n        # 1. pick Xb, yb   2. P = softmax(Xb @ W + b)   3. dZ   4. update W, b\n        pass\naccuracy = float((np.argmax(X @ W + b, axis=1) == y).mean())\nprint("accuracy", accuracy)\n',
+        solution: 'import numpy as np\nrng = np.random.default_rng(0)\nX = np.vstack([rng.normal(-2, 1, (200, 2)), rng.normal(2, 1, (200, 2))])\ny = np.array([0] * 200 + [1] * 200)\n\ndef softmax(z):\n    z = z - z.max(axis=1, keepdims=True)\n    e = np.exp(z)\n    return e / e.sum(axis=1, keepdims=True)\n\nW, b, lr, batch = np.zeros((2, 2)), np.zeros(2), 0.5, 32\nfor epoch in range(20):\n    order = rng.permutation(len(X))\n    for start in range(0, len(X), batch):\n        idx = order[start:start + batch]\n        Xb, yb = X[idx], y[idx]\n        P = softmax(Xb @ W + b)\n        P[np.arange(len(yb)), yb] -= 1\n        dZ = P / len(yb)\n        W -= lr * Xb.T @ dZ\n        b -= lr * dZ.sum(axis=0)\naccuracy = float((np.argmax(X @ W + b, axis=1) == y).mean())\nprint("accuracy", accuracy)\n',
+        check: R`assert accuracy >= 0.95, f"Accuracy is {accuracy:.2f}. Inside the loop: Xb, yb = X[idx], y[idx]; dZ as in the last lesson; W -= lr * Xb.T @ dZ; b -= lr * dZ.sum(axis=0)."`,
+        hint: 'Reuse the last two lessons: `dZ = (P - onehot) / len(yb)`, `dW = Xb.T @ dZ`, `db = dZ.sum(axis=0)`.' },
+      { id: 'n8', kind: 'code', title: 'Adam', xp: 40,
+        text: 'Plain gradient descent zig-zags in long narrow valleys. **Adam** keeps a running average of the gradient (`m`, momentum) and of its square (`v`), and divides by `sqrt(v)` so every direction moves at a sensible speed.\n\n`m = b1·m + (1−b1)·g`, `v = b2·v + (1−b2)·g²`, `m̂ = m/(1−b1ᵗ)`, `v̂ = v/(1−b2ᵗ)`, `x −= lr·m̂/(√v̂ + eps)`',
+        task: 'Write `adam_step` and use it to find the bottom of a narrow valley at (3, −1).',
+        starter: 'import numpy as np\n\ndef grad(p):  # the slope of f(x, y) = (x - 3)² + 50·(y + 1)²\n    return np.array([2 * (p[0] - 3), 100 * (p[1] + 1)])\n\ndef adam_step(p, g, m, v, t, lr=0.1, b1=0.9, b2=0.999, eps=1e-8):\n    return p, m, v\n\np, m, v = np.array([0.0, 0.0]), np.zeros(2), np.zeros(2)\nfor t in range(1, 501):\n    p, m, v = adam_step(p, grad(p), m, v, t)\nprint(p.round(3))\n',
+        solution: 'import numpy as np\n\ndef grad(p):\n    return np.array([2 * (p[0] - 3), 100 * (p[1] + 1)])\n\ndef adam_step(p, g, m, v, t, lr=0.1, b1=0.9, b2=0.999, eps=1e-8):\n    m = b1 * m + (1 - b1) * g\n    v = b2 * v + (1 - b2) * g * g\n    mh = m / (1 - b1 ** t)\n    vh = v / (1 - b2 ** t)\n    p = p - lr * mh / (np.sqrt(vh) + eps)\n    return p, m, v\n\np, m, v = np.array([0.0, 0.0]), np.zeros(2), np.zeros(2)\nfor t in range(1, 501):\n    p, m, v = adam_step(p, grad(p), m, v, t)\nprint(p.round(3))\n',
+        check: R`assert np.allclose(p, [3, -1], atol=0.05), f"Ended at {p.round(3)}, not near (3, -1)."
+p1, m1, v1 = adam_step(np.zeros(2), np.array([1.0, -2.0]), np.zeros(2), np.zeros(2), 1, lr=0.1)
+assert np.allclose(p1, [-0.1, 0.1], atol=1e-6), f"The first Adam step should move each number by lr against the sign of its slope; got {p1}."`,
+        hint: 'Follow the five formulas in order, then return the new `p`, `m` and `v`.' },
+      { id: 'n9', kind: 'code', title: 'Dropout', xp: 30,
+        text: 'Big networks memorise. **Dropout** fights this: while training, switch off each neuron with probability `p`, so no neuron can rely on another. Scale the rest by `1/(1−p)` so the average stays the same (**inverted dropout**). When testing, do nothing.',
+        task: 'Write `dropout(x, p, rng, training)`.',
+        starter: 'import numpy as np\n\ndef dropout(x, p, rng, training=True):\n    return x\n',
+        solution: 'import numpy as np\n\ndef dropout(x, p, rng, training=True):\n    if not training or p == 0:\n        return x\n    keep = rng.random(x.shape) >= p\n    return x * keep / (1 - p)\n',
+        check: R`rng = np.random.default_rng(0)
+x = np.ones((200, 200))
+y = dropout(x, 0.3, rng)
+assert abs((y == 0).mean() - 0.3) < 0.02, f"About 30% should be switched off; got {(y == 0).mean():.2f}."
+assert abs(y.mean() - 1) < 0.03, f"The average should stay about 1 (scale by 1/(1-p)); got {y.mean():.3f}."
+assert np.array_equal(dropout(x, 0.3, rng, training=False), x), "When testing (training=False), return x unchanged."`,
+        hint: '`keep = rng.random(x.shape) >= p` is True for the neurons you keep.' },
+      { id: 'n10', kind: 'code', title: 'A pattern classifier', xp: 50,
+        text: 'Time to put it all together: a two-layer network (ReLU, then softmax) that tells three 5×5 pictures apart: **|**, **—** and **\\\\**, with random noise. You write the training step; the data, forward pass and test are ready.',
+        task: 'Fill in the backward pass and the four updates. Reach 90% accuracy on pictures the network never saw.',
+        starter: 'import numpy as np\nrng = np.random.default_rng(42)\nshapes = [np.zeros((5, 5)) for _ in range(3)]\nshapes[0][:, 2] = 1          # |\nshapes[1][2, :] = 1          # —\nnp.fill_diagonal(shapes[2], 1)   # diagonal\ndef make(n):\n    y = rng.integers(0, 3, n)\n    X = np.array([shapes[k].ravel() for k in y]) + rng.normal(0, 0.5, (n, 25))\n    return X, y\nXtr, ytr = make(600)\nXte, yte = make(200)\n\ndef softmax(z):\n    z = z - z.max(axis=1, keepdims=True)\n    e = np.exp(z)\n    return e / e.sum(axis=1, keepdims=True)\n\nW1, b1 = rng.normal(0, 0.3, (25, 16)), np.zeros(16)\nW2, b2 = rng.normal(0, 0.3, (16, 3)), np.zeros(3)\nlr = 0.3\nfor epoch in range(150):\n    Z1 = Xtr @ W1 + b1\n    H = np.maximum(0, Z1)\n    P = softmax(H @ W2 + b2)\n    # backward: dZ2, dW2, db2, dH, dZ1, dW1, db1, then update\n\ndef predict(X):\n    return np.argmax(np.maximum(0, X @ W1 + b1) @ W2 + b2, axis=1)\naccuracy = float((predict(Xte) == yte).mean())\nprint("test accuracy", accuracy)\n',
+        solution: 'import numpy as np\nrng = np.random.default_rng(42)\nshapes = [np.zeros((5, 5)) for _ in range(3)]\nshapes[0][:, 2] = 1\nshapes[1][2, :] = 1\nnp.fill_diagonal(shapes[2], 1)\ndef make(n):\n    y = rng.integers(0, 3, n)\n    X = np.array([shapes[k].ravel() for k in y]) + rng.normal(0, 0.5, (n, 25))\n    return X, y\nXtr, ytr = make(600)\nXte, yte = make(200)\n\ndef softmax(z):\n    z = z - z.max(axis=1, keepdims=True)\n    e = np.exp(z)\n    return e / e.sum(axis=1, keepdims=True)\n\nW1, b1 = rng.normal(0, 0.3, (25, 16)), np.zeros(16)\nW2, b2 = rng.normal(0, 0.3, (16, 3)), np.zeros(3)\nlr = 0.3\nfor epoch in range(150):\n    Z1 = Xtr @ W1 + b1\n    H = np.maximum(0, Z1)\n    P = softmax(H @ W2 + b2)\n    dZ2 = P.copy()\n    dZ2[np.arange(len(ytr)), ytr] -= 1\n    dZ2 /= len(ytr)\n    dW2, db2 = H.T @ dZ2, dZ2.sum(axis=0)\n    dH = dZ2 @ W2.T\n    dZ1 = dH * (Z1 > 0)\n    dW1, db1 = Xtr.T @ dZ1, dZ1.sum(axis=0)\n    W1 -= lr * dW1\n    b1 -= lr * db1\n    W2 -= lr * dW2\n    b2 -= lr * db2\n\ndef predict(X):\n    return np.argmax(np.maximum(0, X @ W1 + b1) @ W2 + b2, axis=1)\naccuracy = float((predict(Xte) == yte).mean())\nprint("test accuracy", accuracy)\n',
+        check: R`assert accuracy >= 0.9, f"Test accuracy is {accuracy:.2f}. Backward: dZ2 = (P - onehot)/N; dW2 = H.T @ dZ2; dH = dZ2 @ W2.T; dZ1 = dH * (Z1 > 0); dW1 = Xtr.T @ dZ1. Then step every weight."`,
+        hint: 'ReLU\'s slope is 1 where `Z1 > 0` and 0 elsewhere, so `dZ1 = dH * (Z1 > 0)`.' },
+      { id: 'n11', kind: 'code', title: 'Convolution', xp: 40,
+        text: 'Pictures have structure: nearby pixels belong together. A **convolution** slides a small **kernel** over the image and takes a weighted sum at each place. A kernel like `[[-1, 1]]` lights up where brightness changes: an edge detector. CNNs learn their kernels.',
+        task: 'Write `conv2d(img, k)` with no padding ("valid"): the output is `(H − kh + 1) × (W − kw + 1)`.',
+        starter: 'import numpy as np\n\ndef conv2d(img, k):\n    return img\n\nimg = np.array([[0, 0, 1, 1],\n                [0, 0, 1, 1],\n                [0, 0, 1, 1]], float)\nprint(conv2d(img, np.array([[-1.0, 1.0]])))\n',
+        solution: 'import numpy as np\n\ndef conv2d(img, k):\n    kh, kw = k.shape\n    H, W = img.shape\n    out = np.zeros((H - kh + 1, W - kw + 1))\n    for r in range(out.shape[0]):\n        for c in range(out.shape[1]):\n            out[r, c] = (img[r:r + kh, c:c + kw] * k).sum()\n    return out\n\nimg = np.array([[0, 0, 1, 1],\n                [0, 0, 1, 1],\n                [0, 0, 1, 1]], float)\nprint(conv2d(img, np.array([[-1.0, 1.0]])))\n',
+        check: R`img = np.array([[0, 0, 1, 1], [0, 0, 1, 1], [0, 0, 1, 1]], float)
+o = conv2d(img, np.array([[-1.0, 1.0]]))
+assert o.shape == (3, 3), f"The output should be 3 × 3, got {o.shape}."
+assert np.allclose(o, [[0, 1, 0]] * 3), f"The edge is between columns 1 and 2; got {o.tolist()}."
+a = np.arange(16.0).reshape(4, 4)
+assert np.allclose(conv2d(a, np.ones((2, 2))), [[10, 14, 18], [26, 30, 34], [42, 46, 50]]), "A 2 × 2 kernel of ones should add up each 2 × 2 block."`,
+        hint: 'For each output position, take the patch `img[r:r+kh, c:c+kw]`, multiply by `k` and sum.' },
+      { id: 'n12', kind: 'code', title: 'Attention', xp: 50,
+        text: '**Attention** is the heart of transformers like the ones behind chatbots. Each word asks a question (**query**), every word offers a label (**key**) and some content (**value**). A word takes a weighted mix of all values, weighted by how well its query matches each key:\n\n`Attention(Q, K, V) = softmax(Q Kᵀ / √d) V`',
+        task: 'Write `attention(Q, K, V)` and return both the output and the weights.',
+        starter: 'import numpy as np\n\ndef softmax(z):\n    z = z - z.max(axis=1, keepdims=True)\n    e = np.exp(z)\n    return e / e.sum(axis=1, keepdims=True)\n\ndef attention(Q, K, V):\n    weights = np.zeros((len(Q), len(K)))\n    return weights @ V, weights\n',
+        solution: 'import numpy as np\n\ndef softmax(z):\n    z = z - z.max(axis=1, keepdims=True)\n    e = np.exp(z)\n    return e / e.sum(axis=1, keepdims=True)\n\ndef attention(Q, K, V):\n    d = Q.shape[1]\n    weights = softmax(Q @ K.T / np.sqrt(d))\n    return weights @ V, weights\n',
+        check: R`rng = np.random.default_rng(1)
+Q, K, V = rng.normal(size=(3, 4)), rng.normal(size=(5, 4)), rng.normal(size=(5, 2))
+out, w = attention(Q, K, V)
+assert w.shape == (3, 5) and out.shape == (3, 2), f"Shapes: weights should be 3 × 5 and output 3 × 2; got {w.shape} and {out.shape}."
+assert np.allclose(w.sum(axis=1), 1), "Each row of weights should add up to 1 (softmax)."
+s = Q @ K.T / 2.0
+e = np.exp(s - s.max(axis=1, keepdims=True)); ref = e / e.sum(axis=1, keepdims=True)
+assert np.allclose(w, ref), "Divide Q @ K.T by the square root of the key size (here √4 = 2) before softmax."
+Kc = np.array([[10.0, 0], [0, 10.0]]); out2, w2 = attention(np.array([[10.0, 0]]), Kc, np.array([[1.0], [2.0]]))
+assert w2[0, 0] > 0.99, "A query that matches the first key strongly should attend almost only to it."`,
+        hint: '`softmax(Q @ K.T / np.sqrt(Q.shape[1]))` gives the weights; multiply them by `V`.' },
+      { id: 'n13', kind: 'quiz', title: 'Why ReLU?', xp: 15,
+        text: 'Deep networks with sigmoid in every layer learn very slowly in their first layers. Why does ReLU help?',
+        choices: ['ReLU uses less memory', 'Sigmoid\'s slope is at most 0.25, so gradients shrink layer after layer; ReLU\'s slope is 1 for positive inputs', 'ReLU outputs probabilities', 'Sigmoid cannot be used with numpy'], answer: 1,
+        explain: 'Backpropagation multiplies one slope per layer. Many factors below 0.25 make the gradient vanish. ReLU passes gradients through unchanged where it is active.' },
+      { id: 'n14', kind: 'quiz', title: 'What attention does', xp: 15,
+        text: 'In "The animal didn\'t cross the street because **it** was tired", what lets a transformer link **it** to **animal**?',
+        choices: ['Convolution over neighbouring words only', 'Attention: the query for "it" matches the key for "animal", so "it" mixes in animal\'s value', 'Dropout', 'A bigger learning rate'], answer: 1,
+        explain: 'Attention lets every word look at every other word, however far apart, and take what it needs.' },
+    ],
+  },
 ];
 
 export const BADGES = [
@@ -406,6 +562,7 @@ export const BADGES = [
   { id: 'python', name: 'Pythonista', how: 'Finish Python Basics', icon: '🐍' },
   { id: 'dsa', name: 'Algorithm ace', how: 'Finish Data Structures & Algorithms', icon: '🧩' },
   { id: 'ai', name: 'AI builder', how: 'Finish AI from Scratch', icon: '🤖' },
+  { id: 'dl', name: 'Deep diver', how: 'Finish Deep Learning', icon: '🧠' },
 ];
 export const LEVELS = ['Puppy', 'Explorer', 'Builder', 'Coder', 'Hacker', 'Engineer', 'Wizard', 'Legend'];
 export { GRID_CHECK };

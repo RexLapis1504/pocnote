@@ -3,6 +3,10 @@ import { makeGit } from './git.js';
 import { makeFun, SPRITES } from './fun.js';
 import { makeLive, diff } from './live.js';
 import { makeLearn } from './learn.js';
+import { makeAccount } from './account.js';
+import { EXAMPLES } from './examples.js';
+import { makeChallenges } from './challenges.js';
+import { LANGS as LANG_LIST, langOf, cellLang as cellLangOf, bodyOf, makeLangs } from './langs.js';
 import { makeBoard } from './board.js';
 
 {
@@ -25,21 +29,15 @@ import { makeBoard } from './board.js';
     }
     return scriptLoads.get(src);
   };
-  // Cells in other languages: a first line such as %%bash, %%node or %%cpp. They run on a machine with that language.
-  const LANG_ALIAS = { js: 'node', javascript: 'node', ts: 'node', typescript: 'node', 'c++': 'cpp', bat: 'cmd' };
-  const LANG_NAME = { node: 'Node.js', cpp: 'C++', c: 'C', go: 'Go', java: 'Java', rust: 'Rust', r: 'R', ruby: 'Ruby', perl: 'Perl', php: 'PHP', julia: 'Julia', lua: 'Lua', bash: 'Bash', sh: 'sh', zsh: 'zsh', powershell: 'PowerShell', pwsh: 'PowerShell', cmd: 'Windows cmd' };
-  const LANGS = new Set([...Object.keys(LANG_NAME), ...Object.keys(LANG_ALIAS)]);
-  const cellLang = (src) => { const m = /^\s*%%([\w+#-]+)[ \t]*(?:\n|$)/.exec(src || ''); const l = m && m[1].toLowerCase(); return l && LANGS.has(l) ? l : null; };
+  // Cells in other languages: a first line such as %%cpp, %%sql or %%java (see langs.js for where each runs).
+  const cellLang = (src) => { const l = cellLangOf(src); return l ? l.k : null; };
   const CM = 'https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/';
-  const MODES = { bash: ['shell', 'shell'], sh: ['shell', 'shell'], zsh: ['shell', 'shell'], node: ['javascript', 'javascript'], js: ['javascript', 'javascript'], javascript: ['javascript', 'javascript'],
-    ts: ['javascript', 'text/typescript'], typescript: ['javascript', 'text/typescript'], c: ['clike', 'text/x-csrc'], cpp: ['clike', 'text/x-c++src'], 'c++': ['clike', 'text/x-c++src'], java: ['clike', 'text/x-java'],
-    go: ['go', 'go'], r: ['r', 'r'], ruby: ['ruby', 'ruby'], perl: ['perl', 'perl'], lua: ['lua', 'lua'], julia: ['julia', 'julia'], powershell: ['powershell', 'powershell'], pwsh: ['powershell', 'powershell'], rust: ['rust', 'rust'] };
   const modeLoads = new Map();
   function modeFor(src, onLoaded) { // the CodeMirror mode for a cell; loads it the first time and calls onLoaded
-    const l = cellLang(src); const m = l && MODES[l];
-    if (!m) return 'python';
+    const lg = cellLangOf(src); if (!lg) return 'python';
+    const m = lg.mode; if (!m) return 'text/plain';
     if (CodeMirror.modes[m[0]]) return m[1];
-    if (!modeLoads.has(m[0])) modeLoads.set(m[0], (m[0] === 'rust' ? loadScript(`${CM}addon/mode/simple.min.js`) : Promise.resolve()).then(() => loadScript(`${CM}mode/${m[0]}/${m[0]}.min.js`)));
+    if (!modeLoads.has(m[0])) modeLoads.set(m[0], (m[0] === 'rust' || m[0] === 'd' ? loadScript(`${CM}addon/mode/simple.min.js`) : Promise.resolve()).then(() => loadScript(`${CM}mode/${m[0]}/${m[0]}.min.js`)));
     modeLoads.get(m[0]).then(onLoaded, () => {});
     return 'text/plain';
   }
@@ -68,7 +66,7 @@ import { makeBoard } from './board.js';
   const DEFAULT_KEYS = ['⇥', '(', ')', ':', '=', '"', '[', ']', '.', ',', '#', '←', '→', '↶'];
   const ACCENTS = [['Blue', '#4d8dff'], ['Violet', '#8b6cff'], ['Green', '#1fae6b'], ['Amber', '#d99a00'], ['Rose', '#ff4f7b']];
   const DEFAULTS = { ui: 'system', accent: '#4d8dff', code: 14, lineNumbers: false, wrap: true, keys: DEFAULT_KEYS,
-    keymap: 'default', complete: true, closeBrackets: true, aiVia: 'builtin', aiLocal: '', aiLocalReady: '', aiUrl: '', aiModel: '', aiKey: '', hints: true, haptics: true, hand: 'right', ai: true, corgi: false, kitty: false, crab: false, power: 'off', logging: false, pcCode: '', kaggleToken: '', kaggleUser: '' };
+    keymap: 'default', complete: true, closeBrackets: true, aiVia: 'builtin', aiLocal: '', aiLocalReady: '', aiUrl: '', aiModel: '', aiKey: '', hints: true, haptics: true, hand: 'right', ai: true, corgi: false, kitty: false, crab: false, power: 'off', party: true, funSeen: false, logging: false, pcCode: '', kaggleToken: '', kaggleUser: '' };
   const oldSettings = store.get('pnb.settings', {});
   const prefs = Object.assign({}, DEFAULTS, { logging: !!oldSettings.logging }, store.get('pnb.prefs', {}));
   delete prefs.companion; delete prefs.pair; // the old PC companion is gone
@@ -224,6 +222,9 @@ import { makeBoard } from './board.js';
     if ((m = h.match(/^local\/([a-z0-9]+)$/))) return { view: 'repo', local: m[1] };
     if ((m = h.match(/^(gl|bb)\/(.+)\/([\w.-]+?)(?:@(.+))?$/))) return { view: 'repo', host: m[1], owner: m[2], name: m[3], branch: m[4] ? decodeURIComponent(m[4]) : '' };
     if (h === 'learn') return { view: 'learn' };
+    if (h === 'challenges') return { view: 'challenges' };
+    if (h === 'quiz') return { view: 'quiz' };
+    if ((m = h.match(/^challenge\/([\w-]+)$/))) return { view: 'challenge', id: m[1] };
     if ((m = h.match(/^board\/([a-z0-9]+)$/)) && findProject(m[1])) return { view: 'board', pid: m[1] };
     if ((m = h.match(/^learn\/([\w-]+)$/))) return { view: 'lesson', id: m[1] };
     if ((m = h.match(/^live=([A-HJ-NP-Z2-9]{10})\.([A-Za-z0-9_-]{20,64})$/))) return { view: 'live', code: m[1], key: m[2] };
@@ -233,7 +234,7 @@ import { makeBoard } from './board.js';
   const go = (hash) => { if (location.hash.slice(1) === hash) render(); else location.hash = hash; };
   window.addEventListener('hashchange', () => { if (takeConnectLink()) { render(); return; } commitEditor(); openId = pendingOpen; pendingOpen = null; render(); });
   $('back').addEventListener('click', () => {
-    if (route.view === 'notebook' || route.view === 'board') go(`p-${route.pid}`); else if (route.view === 'repo') go('repos'); else if (route.view === 'lesson') go('learn'); else go('');
+    if (route.view === 'notebook' || route.view === 'board') go(`p-${route.pid}`); else if (route.view === 'repo') go('repos'); else if (route.view === 'lesson') go('learn'); else if (route.view === 'challenge' || route.view === 'quiz') go('challenges'); else go('');
   });
 
   function setTop({ title, back, runtime }) {
@@ -247,7 +248,7 @@ import { makeBoard } from './board.js';
   }
 
   function render() {
-    route = parseHash(); document.body.classList.remove('home', 'wide', 'learning');
+    route = parseHash(); document.body.classList.remove('home', 'wide', 'learning', 'chalview');
     if ($('liveChip')) $('liveChip').hidden = true;
     setEditing(false);
     if (route.view === 'home') renderHome();
@@ -258,15 +259,18 @@ import { makeBoard } from './board.js';
     else if (route.view === 'learn') learn.renderHome();
     else if (route.view === 'board') renderProjectBoard();
     else if (route.view === 'lesson') learn.renderLesson(route.id);
+    else if (route.view === 'challenges') challenges.renderList();
+    else if (route.view === 'challenge') challenges.renderProblem(route.id);
+    else if (route.view === 'quiz') challenges.renderQuiz();
     else renderNotebook();
   }
 
   // ---------- home: projects ----------
   // the three places in pocnote: notebooks, GitHub repos, and the machines that run code
-  const homeTabs = (on) => `<nav class="htabs" aria-label="Sections"><button data-tab="notebooks" aria-current="${on === 'notebooks'}">Notebooks</button><button data-tab="repos" aria-current="${on === 'repos'}">Repos</button><button data-tab="learn" aria-current="${on === 'learn'}">Learn</button><button data-tab="machines">Machines${onlineMachines().length ? ` <i class="hcount">${onlineMachines().length}</i>` : ''}</button></nav>`;
+  const homeTabs = (on) => `<nav class="htabs" aria-label="Sections"><button data-tab="notebooks" aria-current="${on === 'notebooks'}">Notebooks</button><button data-tab="repos" aria-current="${on === 'repos'}">Repos</button><button data-tab="learn" aria-current="${on === 'learn'}">Learn</button><button data-tab="challenges" aria-current="${on === 'challenges'}">Challenges</button><button data-tab="machines">Machines${onlineMachines().length ? ` <i class="hcount">${onlineMachines().length}</i>` : ''}</button></nav>`;
   document.addEventListener('click', (e) => {
     const t = e.target.closest('.htabs [data-tab]'); if (!t) return;
-    if (t.dataset.tab === 'notebooks') go(''); else if (t.dataset.tab === 'repos') go('repos'); else if (t.dataset.tab === 'learn') go('learn'); else openCompute();
+    if (t.dataset.tab === 'notebooks') go(''); else if (t.dataset.tab === 'repos') go('repos'); else if (t.dataset.tab === 'learn') go('learn'); else if (t.dataset.tab === 'challenges') go('challenges'); else openCompute();
   });
   const preview = (nb) => { const c = nb.cells.find((k) => k.type === 'code' && k.src.trim()); return c ? c.src.split('\n').slice(0, 3).join('\n') : ''; };
   const nbCard = (p, n, showProject) => `<div class="card"><button class="grow" data-nb="${p.id}-${n.id}"${showProject ? '' : ` data-open="${n.id}"`}><span class="ctitle">${esc(n.name)}</span>
@@ -279,10 +283,12 @@ import { makeBoard } from './board.js';
     const ps = [...data.projects].sort((a, b) => b.updated - a.updated);
     const recent = ps.flatMap((p) => p.notebooks.map((n) => [p, n])).sort((a, b) => b[1].updated - a[1].updated).slice(0, 4);
     $('view').innerHTML = `${homeTabs('notebooks')}${recent.length ? `<h2 class="sec">Recent notebooks</h2><div class="cards">${recent.map(([p, n]) => nbCard(p, n, true)).join('')}</div>` : ''}
+      <h2 class="sec">Try an example</h2><div class="exstrip">${EXAMPLES.map((x) => `<button class="excard" data-ex="${x.id}"><span class="exico" aria-hidden="true">${esc(x.icon)}</span><b>${esc(x.title)}</b><small>${esc(x.blurb)}</small></button>`).join('')}</div>
       <h2 class="sec">Projects</h2>
       ${ps.length ? `<ul class="list plist">${ps.map((p) => `<li><div class="row"><span class="pico" aria-hidden="true">${esc(p.name.trim().charAt(0).toUpperCase() || '·')}</span><button class="grow" data-open="${p.id}" style="text-align:left"><b>${esc(p.name)}</b><small>${plural(p.notebooks.length, 'notebook')} · edited ${ago(p.updated)}</small></button><button class="icon" data-more="${p.id}" aria-label="Project options">${ICON.dots}</button></div></li>`).join('')}</ul>`
         : '<div class="empty"><b>No projects yet</b>A project keeps related notebooks together.</div>'}`;
     $('view').onclick = (e) => {
+      const ex = e.target.closest('[data-ex]'); if (ex) return openExample(ex.dataset.ex);
       const nbb = e.target.closest('[data-nb]'); if (nbb) { const [pid, nid] = nbb.dataset.nb.split('-'); return go(`n-${pid}-${nid}`); }
       const nm = e.target.closest('[data-nbmore]'); if (nm) { const [pid, nid] = nm.dataset.nbmore.split('-'); const p = findProject(pid); return notebookMenu(p, findNotebook(p, nid), nm); }
       const o = e.target.closest('[data-open]'); if (o) return go(`p-${o.dataset.open}`);
@@ -290,6 +296,33 @@ import { makeBoard } from './board.js';
     };
     actions([{ label: 'New project', icon: ICON.plus, primary: true, act: newProject }]);
     $('menuBtn').onclick = (e) => showPop(e.currentTarget, [{ label: 'New project', act: newProject }, { label: 'Customise', act: openCustomise }]);
+  }
+  // The paw button: fun modes, like Colab's corgi, kitty and crab modes.
+  function openFun() {
+    prefs.funSeen = true; savePrefs(); $('funBtn').classList.remove('pulse');
+    const row = (k, icon, name, what) => `<button class="switchrow funrow" data-k="${k}" role="switch" aria-checked="${!!prefs[k]}"><span class="funico">${icon}</span><span><b>${name}</b><br><small>${what}</small></span><i></i></button>`;
+    openSheet(`<h2>Fun modes</h2><p class="hint">Little helpers that make coding feel lively. They stop if your device asks for less motion.</p>
+      ${row('corgi', SPRITES.corgi, 'Corgi mode', 'A corgi trots across when a cell runs well, and now and then just for fun.')}
+      ${row('kitty', SPRITES.kitty, 'Kitty mode', 'A cat naps in the corner and wakes up when you run code.')}
+      ${row('crab', SPRITES.crab, 'Crab mode', 'A crab scuttles past when something fails, so errors feel less grim.')}
+      ${row('party', '<b class="funemoji">🎉</b>', 'Celebrations', 'Confetti when you solve a challenge or finish a lesson.')}
+      <div class="set"><span><b>Power level</b><br><small>Sparks and a combo counter as you type.</small></span><span class="seg" role="group">${[['off', 'Off'], ['sparks', 'Sparks'], ['shake', 'Sparks + shake']].map(([v, n]) => `<button data-power="${v}" aria-pressed="${(prefs.power || 'off') === v}">${n}</button>`).join('')}</span></div>
+      <div class="prow"><button class="btn primary" id="funAll">Turn everything on</button><button class="btn" id="funTry">Try the Fun example</button></div>`, (p) => {
+      p.querySelectorAll('.funrow').forEach((b) => b.onclick = () => { const k = b.dataset.k; prefs[k] = k === 'party' ? prefs[k] === false : !prefs[k]; savePrefs(); b.setAttribute('aria-checked', k === 'party' ? prefs.party !== false : !!prefs[k]); fun.apply(); if (prefs[k] && k !== 'party' && k !== 'kitty') setTimeout(() => fun.walk(k), 250); if (k === 'party' && prefs.party) fun.celebrate('small'); });
+      p.querySelector('[data-k=party]').setAttribute('aria-checked', prefs.party !== false);
+      p.querySelectorAll('[data-power]').forEach((b) => b.onclick = () => { prefs.power = b.dataset.power; savePrefs(); p.querySelectorAll('[data-power]').forEach((x) => x.setAttribute('aria-pressed', x === b)); });
+      p.querySelector('#funAll').onclick = () => { Object.assign(prefs, { corgi: true, kitty: true, crab: true, party: true, power: 'sparks' }); savePrefs(); fun.apply(); closeSheet(); fun.celebrate('big'); toast('Everything is on. Have fun!'); };
+      p.querySelector('#funTry').onclick = () => { closeSheet(); openExample('fun'); };
+    });
+  }
+  // Example notebooks live in an "Examples" project; opening one again shows your copy.
+  function openExample(id) {
+    const x = EXAMPLES.find((e) => e.id === id); if (!x) return;
+    let p = data.projects.find((q) => q.examples);
+    if (!p) { p = { id: uid(), name: 'Examples', examples: true, updated: Date.now(), notebooks: [] }; data.projects.push(p); }
+    let nb = p.notebooks.find((n) => n.example === id);
+    if (!nb) { nb = { id: uid(), name: x.title, example: id, runtime: 'auto', updated: Date.now(), cells: x.cells.map(([t, src]) => cellOf(t, src)) }; p.notebooks.push(nb); }
+    touch(p, nb); go(`n-${p.id}-${nb.id}`);
   }
   async function newProject() {
     const name = await ask('New project', 'Untitled project', 'Create'); if (!name) return;
@@ -315,7 +348,7 @@ import { makeBoard } from './board.js';
     setTop({ title: `${p.name} board`, back: p.name }); document.body.classList.add('wide'); actions([]);
     $('menuBtn').onclick = (e) => showPop(e.currentTarget, [{ label: 'Notebooks in this project', act: () => go(`p-${p.id}`) }]);
     $('view').innerHTML = '<div class="gboard" id="pBoard"></div>';
-    projectBoards.mount($('pBoard'), { title: p.name, me: () => prefs.liveName || 'Me',
+    projectBoards.mount($('pBoard'), { title: p.name, me: () => (account.user() ? `@${account.user().handle}` : prefs.liveName || 'Me'),
       files: () => p.notebooks.map((n) => n.name),
       openFile: (name) => { const n = p.notebooks.find((x) => x.name === name); if (n) go(`n-${p.id}-${n.id}`); else toast('That notebook is not in this project any more.'); },
       load: async () => p.board || null, save: async (b) => { p.board = b; touch(p); } });
@@ -451,12 +484,13 @@ import { makeBoard } from './board.js';
       <div class="pair"><input id="liveLink" readonly value="${esc(link)}" aria-label="Live link"><button class="btn primary" id="liveCopy">Copy link</button></div>
       <div class="phonebox"><div id="liveQr" aria-label="QR code for the live link"></div><p><b>Join from a phone:</b> scan with the camera.</p></div>
       <h3>People here</h3><div id="livePeople"></div>
-      <div class="pair"><input id="liveName" value="${esc(live.me().name)}" aria-label="Your name"><button class="btn" id="liveRename">Change my name</button></div>
+      ${account.signedIn() ? `<p class="hint">Others see you as <b>${esc(account.user().name)}</b> (@${esc(account.user().handle)}), checked by pocnote.</p>` : `<div class="pair"><input id="liveName" value="${esc(live.me().name)}" aria-label="Your name"><button class="btn" id="liveRename">Change my name</button></div><p class="hint"><button class="linkbtn" id="liveSignIn">Sign in</button> so people know it is really you.</p>`}
       <div class="prow"><button class="btn danger" id="liveStop">Leave the live session</button></div>`, (host) => {
-      const ppl = () => { const sx = live.get(nb); host.querySelector('#livePeople').innerHTML = [{ ...live.me(), you: true }, ...(sx ? sx.peers.values() : [])].map((x) => `<div class="prrow"><i class="pdot" style="--peer:${esc(x.color || '#888')}">${esc((x.name || '?')[0])}</i><div class="grow">${esc(x.name || 'Someone')}${x.you ? ' (you)' : ''}</div></div>`).join(''); };
+      const ppl = () => { const sx = live.get(nb); host.querySelector('#livePeople').innerHTML = [{ ...live.me(), you: true }, ...(sx ? sx.peers.values() : [])].map((x) => `<div class="prrow"><i class="pdot" style="--peer:${esc(x.color || '#888')}">${esc((x.name || '?')[0])}</i><div class="grow">${esc(x.name || 'Someone')}${x.you ? ' (you)' : ''}${x.handle ? ` <small class="soft">@${esc(x.handle)}${x.verified || (x.you && account.signedIn()) ? ' <span class="verified" title="Signed-in pocnote member">✓</span>' : ''}</small>` : ''}</div></div>`).join(''); };
       ppl();
       host.querySelector('#liveCopy').onclick = async () => { try { await navigator.clipboard.writeText(link); toast('Live link copied.'); } catch { host.querySelector('#liveLink').select(); toast('Select the link and copy it.'); } };
-      host.querySelector('#liveRename').onclick = () => { const v = host.querySelector('#liveName').value.trim(); if (v) { prefs.liveName = v.slice(0, 30); savePrefs(); ppl(); paintLive(live.get(nb)); toast('Name changed.'); } };
+      host.querySelector('#liveSignIn')?.addEventListener('click', () => account.open());
+      if (host.querySelector('#liveRename')) host.querySelector('#liveRename').onclick = () => { const v = host.querySelector('#liveName').value.trim(); if (v) { prefs.liveName = v.slice(0, 30); savePrefs(); ppl(); paintLive(live.get(nb)); toast('Name changed.'); } };
       host.querySelector('#liveStop').onclick = () => { live.stop(nb); touch(cur().p, nb); closeSheet(); paintLive(null); toast('You left the live session. Your copy stays here.'); };
       loadScript('https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js').then(() => { const q = host.querySelector('#liveQr'); if (q) new QRCode(q, { text: link, width: 140, height: 140, colorDark: '#000000', colorLight: '#ffffff' }); }).catch(() => {});
     });
@@ -612,7 +646,7 @@ import { makeBoard } from './board.js';
   const machineTests = (aid, repo, onOut) => machineStream(aid, { op: 'test', repo }, ':t', onOut);
   // Run one file: Python in this browser (with the project's files), JavaScript in a sandbox,
   // other languages on a machine that has them, and any file of a machine repository on its machine.
-  const EXT_LANG = { sh: 'bash', ts: 'ts', mjs: 'node', rb: 'ruby', pl: 'perl', php: 'php', r: 'r', jl: 'julia', lua: 'lua', go: 'go', java: 'java', c: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', rs: 'rust', ps1: 'powershell', bat: 'cmd', cmd: 'cmd' };
+  const EXT_LANG = { mjs: 'javascript', cc: 'cpp', cxx: 'cpp', h: 'c', hpp: 'cpp', cmd: 'cmd', ...Object.fromEntries(LANG_LIST.filter((l) => l.ext && l.k !== 'python').map((l) => [l.ext.toLowerCase(), l.k])) };
   async function runFile({ path, text, ext, args, files, machine, out }) {
     if (machine) {
       const m = pc.machines.get(machine.aid); if (!m || !m.online) throw new Error('That machine is offline. Start pocnote on it again.');
@@ -624,13 +658,13 @@ import { makeBoard } from './board.js';
       const ok = await new Promise((resolve) => { const id = uid(); phoneRuns.set(id, { out, resolve: (r) => resolve(r.ok), show: () => {} }); worker.postMessage({ type: 'runfile', id, files, main: path, args }); });
       return { ok, where: 'in this browser' };
     }
-    if (ext === 'js') return { ok: await runJsSandbox(text, out), where: 'in this browser' };
-    const lang = EXT_LANG[ext];
+    if (ext === 'js') return { ok: (await langs.jsWorker(text, out)).ok, where: 'in this browser' };
+    const lang = EXT_LANG[String(ext).toLowerCase()];
     if (!lang) throw new Error(`pocnote does not know how to run .${ext} files.`);
     const c = { id: uid(), src: `%%${lang}\n${text}` };
     const extra = {};
     const ok = await runLang(c, lang, out, () => {}, extra, null);
-    return { ok, where: extra.host ? `on ${extra.host}` : '' };
+    return { ok, where: extra.host ? `on ${extra.host}` : extra.where === 'phone' ? 'in this browser' : '' };
   }
   function runJsSandbox(code, out) { // a throwaway worker: no page access, stopped after 60 s
     return new Promise((resolve) => {
@@ -646,6 +680,7 @@ import { makeBoard } from './board.js';
       w.postMessage(code);
     });
   }
+  const langs = makeLangs({ store, prefs, savePrefs, openSheet, closeSheet, esc, loadScript });
   const git = makeGit({ tabs: (on) => homeTabs(on), machines: () => onlineMachines(), machineGit, machineTests, runFile, openSheet, closeSheet, $, esc, toast, ask, confirmDlg, setTop, actions, go, store, prefs, savePrefs, showPop, loadScript, ICON, DEVICE, fmtAgo: ago, openAsNotebook });
 
   // ---------- notebook ----------
@@ -723,12 +758,14 @@ import { makeBoard } from './board.js';
     el.dataset.id = c.id;
     if (c.type === 'code') el.insertAdjacentHTML('beforeend', `<button class="gut" data-run aria-label="Run this cell" title="Run this cell"><span class="n">${o0 && o0.n ? o0.n : ''}</span>${ICON.play}</button>`);
     if (c.id === openId) {
-      const where = c.type === 'code' ? `Runs ${onRT(target(c))}${c.target ? ' (this cell only)' : ''}` : 'Text, formatted with Markdown';
-      el.insertAdjacentHTML('beforeend', `<div class="tools"><span class="seg" role="group" aria-label="Cell type"><button data-type="code" aria-pressed="${c.type === 'code'}">Code</button><button data-type="text" aria-pressed="${c.type === 'text'}">Text</button></span><span class="where">${esc(where)}</span>${c.type === 'code' ? `<button class="aibtn dbgbtn" data-debug title="Debug (F5): run and pause at breakpoints. Click left of a line to set one.">${ICON.bug}Debug</button><button class="aibtn" data-ai title="Write, explain or fix this cell with AI">${ICON.spark}AI</button>` : ''}<button class="icon" data-cellmenu aria-label="Cell options">${ICON.dots}</button></div><div class="ed"></div>`);
+      const lgo = c.type === 'code' && cellLangOf(c.src);
+      const where = c.type === 'code' ? (lgo ? (lgo.browser ? 'Runs in this browser, or on a machine that has it' : `Runs on a machine with ${lgo.name}${lgo.cloud ? ', or on Wandbox' : ''}`) : `Runs ${onRT(target(c))}${c.target ? ' (this cell only)' : ''}`) : 'Text, formatted with Markdown';
+      el.insertAdjacentHTML('beforeend', `<div class="tools"><span class="seg" role="group" aria-label="Cell type"><button data-type="code" aria-pressed="${c.type === 'code'}">Code</button><button data-type="text" aria-pressed="${c.type === 'text'}">Text</button></span>${c.type === 'code' ? `<button class="langbtn" data-lang aria-label="Cell language" title="Cell language">${esc((cellLangOf(c.src) || langOf('python')).name)}<svg class="caret" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>` : ''}<span class="where">${esc(where)}</span>${c.type === 'code' ? `<button class="aibtn dbgbtn" data-debug title="Debug (F5): run and pause at breakpoints. Click left of a line to set one.">${ICON.bug}Debug</button><button class="aibtn" data-ai title="Write, explain or fix this cell with AI">${ICON.spark}AI</button>` : ''}<button class="icon" data-cellmenu aria-label="Cell options">${ICON.dots}</button></div><div class="ed"></div>`);
     } else if (c.type === 'code') {
       const pre = document.createElement('pre'); pre.className = 'code cm-s-pnb'; pre.dataset.ph = 'Empty code cell';
       if (c.src) CodeMirror.runMode(c.src, modeFor(c.src, () => paintCells(false)), pre);
       el.appendChild(pre);
+      const lg = cellLangOf(c.src); if (lg) el.insertAdjacentHTML('afterbegin', `<span class="tag langtag">${esc(lg.name)}</span>`);
       if (c.target && c.target !== (cur().nb.runtime || 'auto')) el.insertAdjacentHTML('afterbegin', `<span class="tag" title="This cell runs ${esc(onRT(c.target))}"><i class="dot" data-s="${c.target === 'pc' ? pc.state : c.target === 'phone' || c.target === 'auto' ? phoneState : cloudState(c.target)}"></i>${RT[c.target]}</span>`);
     } else {
       const md = document.createElement('div'); md.className = 'md'; md.dataset.ph = 'Empty text cell';
@@ -740,6 +777,7 @@ import { makeBoard } from './board.js';
       const t = e.target.closest('button');
       if (t && t.dataset.type) { setType(c, t.dataset.type); return; }
       if (t && t.hasAttribute('data-cellmenu')) { cellMenu(c, t); return; }
+      if (t && t.hasAttribute('data-lang')) { langMenu(c, t); return; }
       if (t && t.hasAttribute('data-ai')) { openAI(); return; }
       if (t && t.hasAttribute('data-debug')) { commitEditor(); runCell(c, { debug: true }); return; }
       if (t && t.hasAttribute('data-run')) { e.stopPropagation(); if (c.id === openId) commitEditor(); runCell(c); return; }
@@ -794,6 +832,25 @@ import { makeBoard } from './board.js';
     commitEditor(); c.type = type; if (type === 'text') c.target = null;
     outputs.delete(c.id); touch(cur().p, cur().nb); paintCells(true);
   }
+  // The language picker on an open code cell.
+  function setLang(c, k) {
+    commitEditor();
+    const was = cellLangOf(c.src); const body = bodyOf(c.src); const l = langOf(k);
+    const sample = !body.trim() || (was && was.hello === body) || (!was && body === welcomeText());
+    const next = l.k === 'python' ? '' : `%%${l.k}\n`;
+    c.src = next + (sample && l.hello ? l.hello : sample && l.k === 'python' ? '' : body);
+    edCell = null; // the editor still holds the old text: do not copy it back
+    outputs.delete(c.id); touch(cur().p, cur().nb); paintCells(true);
+  }
+  function langMenu(c, anchor) {
+    const now = (cellLangOf(c.src) || langOf('python')).k;
+    const item = (k) => ({ label: langOf(k).name, on: now === k, act: () => setLang(c, k) });
+    showPop(anchor, [{ heading: true, label: 'Runs in this browser' }, ...['python', 'javascript', 'typescript', 'sql', 'lua'].map(item),
+      { heading: true, label: 'Your machine, or Wandbox' }, ...['c', 'cpp', 'java', 'go', 'rust', 'csharp'].map(item),
+      { label: 'More languages…', act: () => openSheet(`<h2>Cell language</h2><p class="hint">Each runs on one of your machines that has it, or else on Wandbox once you allow it.</p><div class="langgrid">${LANG_LIST.filter((l) => l.k !== 'python').map((l) => `<button class="chipbtn${now === l.k ? ' on' : ''}" data-k="${l.k}">${esc(l.name)}${l.browser ? ' <small>browser</small>' : !l.cloud ? ' <small>machine</small>' : ''}</button>`).join('')}</div>`, (p) => {
+        p.querySelectorAll('[data-k]').forEach((b) => b.onclick = () => { closeSheet(); setLang(c, b.dataset.k); });
+      }) }]);
+  }
   function cellMenu(c, anchor) {
     const { p, nb } = cur(); const i = nb.cells.indexOf(c);
     const items = [];
@@ -835,6 +892,13 @@ import { makeBoard } from './board.js';
   }
   function drawOut(el, it) {
     if (it.kind === 'image') { const img = document.createElement('img'); img.alt = 'Plot'; img.src = `data:image/png;base64,${it.png}`; el.appendChild(img); return; }
+    if (it.kind === 'table') {
+      const w = document.createElement('div'); w.className = 'otable'; const t = document.createElement('table');
+      const hr = t.createTHead().insertRow(); for (const h of it.cols) { const th = document.createElement('th'); th.textContent = h; hr.appendChild(th); }
+      const tb = t.createTBody(); for (const r of it.rows) { const tr = tb.insertRow(); for (const v of r) { const td = tr.insertCell(); td.textContent = v === null ? 'NULL' : String(v); if (typeof v === 'number') td.className = 'num'; } }
+      w.appendChild(t); if (it.more) { const m = document.createElement('div'); m.className = 'dim'; m.textContent = `…and ${it.more} more rows`; w.appendChild(m); }
+      el.appendChild(w); return;
+    }
     const s = document.createElement('span');
     if (it.kind === 'error' || it.name === 'stderr') s.className = 'err';
     if (it.kind === 'note') s.className = 'dim';
@@ -863,21 +927,23 @@ import { makeBoard } from './board.js';
     outputs.set(c.id, { items: [], meta: '', n: ++execSeq }); running.add(c.id);
     const el = document.querySelector(`.cell[data-id="${c.id}"]`); if (el) { el.classList.add('running'); el.classList.remove('failed'); const n = el.querySelector('.gut .n'); if (n) n.textContent = '·'; paintOut(outEl(c.id), c.id); }
     let outChars = 0; const out = (o) => { outChars += (o.text || '').length; pushOut(c.id, o); };
-    const t0 = performance.now(); let ok = false; const extra = {};
+    const t0 = performance.now(); let ok = false; const extra = {}; fun.react('run');
     const show = (m) => { outputs.get(c.id).meta = m; const el2 = outEl(c.id); if (el2) paintOut(el2, c.id); };
     try {
       if (debug && (where === 'colab' || where === 'kaggle')) throw new Error('The debugger works in the browser and on your machines, not on Kaggle or Colab.');
       if (where === 'colab') ok = await runColab(c, out, show);
       else if (where === 'kaggle') ok = await runKaggle(c, out, show);
       else if (where === 'phone') {
-        if (cellLang(c.src)) throw new Error(`%%${cellLang(c.src)} cells run on one of your machines. Choose Auto or My machines for this notebook.`);
+        if (cellLang(c.src)) ok = await runLang(c, cellLang(c.src), out, show, extra, debug, { noMachine: true });
+        else {
         await phoneWait(show);
         const r = await runPhone(c.src, out, show, debug); ok = r.ok; extra.pkgMs = Math.round(r.pkgMs || 0);
+        }
       } else ok = await runAuto(c, out, show, extra, where === 'pc' ? 'pc' : null, debug);
     } catch (err) { show(''); out({ kind: 'error', text: friendly(err) }); }
     const ms = performance.now() - t0;
-    running.delete(c.id); if (debug) hidePaused();
-    const placeWord = extra.where === 'pc' ? `on ${extra.host}` : extra.where === 'phone' ? onRT('phone') : extra.where === 'kaggle' ? 'on Kaggle' : onRT(where);
+    running.delete(c.id); if (debug) hidePaused(); fun.react(ok ? 'ok' : 'fail');
+    const placeWord = extra.where === 'pc' ? `on ${extra.host}` : extra.where === 'cloud' ? 'on Wandbox' : extra.where === 'phone' ? onRT('phone') : extra.where === 'kaggle' ? 'on Kaggle' : onRT(where);
     const o = outputs.get(c.id); o.ok = ok; o.meta = `${ok ? '' : 'Failed, '}${fmtMs(ms)} ${placeWord}${extra.pkgMs > 300 ? `, incl. ${fmtMs(extra.pkgMs)} loading packages` : ''}${extra.why ? ` · Auto: ${extra.why}` : ''}`;
     const cel = document.querySelector(`.cell[data-id="${c.id}"]`); if (cel) { cel.classList.remove('running'); cel.classList.toggle('failed', !ok); const n = cel.querySelector('.gut .n'); if (n) n.textContent = o.n; paintOut(outEl(c.id), c.id); }
     logRun({ target: extra.where || where, ok, ms: Math.round(ms), pkgMs: extra.pkgMs, why: extra.why, codeChars: c.src.length, codeLines: c.src.split('\n').length, outChars });
@@ -1060,18 +1126,36 @@ import { makeBoard } from './board.js';
     const got = await workerCall('import', { vals, defs, check }, 120000);
     for (const n of (got && got.ok) || []) pl.home.set(n, 'phone'); // the browser has a copy now; the rest stays on the machine
   }
-  async function runLang(c, lang, out, show, extra, debug) {
-    const tool = LANG_ALIAS[lang] || lang; const name = LANG_NAME[tool] || lang;
+  async function runLang(c, lang, out, show, extra, debug, opts = {}) {
+    const l = langOf(lang); const name = l.name;
     if (debug) throw new Error('The debugger works on Python cells. Run this cell instead.');
-    if (!onlineMachines().length && (prefs.pcCode || pc.machines.size)) { show('Connecting to your machines…'); await pcReady(); show(''); }
+    // 1. one of your machines that has the language
+    if (!opts.noMachine && l.machine) {
+      if (!onlineMachines().length && (prefs.pcCode || pc.machines.size)) { show('Connecting to your machines…'); await pcReady(); show(''); }
+      const fit = onlineMachines().filter((m) => (m.langs || []).includes(l.machine));
+      if (fit.length) {
+        const m = bestOf(fit); extra.where = 'pc'; extra.host = m.host; extra.why = `a ${name} cell`;
+        runningOn.set(c.id, m.aid);
+        const key = l.k === 'typescript' ? 'ts' : l.k === 'javascript' ? 'node' : l.machine;
+        try { return await runPc(`%%${key}\n${bodyOf(c.src)}`, out, m.aid); } finally { runningOn.delete(c.id); }
+      }
+    }
+    // 2. this browser
+    if (l.browser) { extra.where = 'phone'; extra.why = `${name} runs in the browser`; const r = await langs.runBrowser(l, bodyOf(c.src), out, { nbId: (cur().nb || {}).id }); return r.ok; }
+    // 3. Wandbox, once allowed
+    if (l.cloud) {
+      if (!(await langs.consent(l))) throw new Error(`${name} needs one of your machines with ${name} installed, or Wandbox. Add a machine under Where code runs, or run the cell again and allow Wandbox.`);
+      extra.where = 'cloud'; extra.why = `${name} on Wandbox`;
+      const r = await langs.runCloud(l, bodyOf(c.src), out); return r.ok;
+    }
     const ms = onlineMachines();
-    if (!ms.length) throw new Error(`%%${lang} cells run on one of your machines, with ${name} installed there. Add a machine under Where code runs.`);
-    const old = ms.filter((m) => !m.langs);
-    const fit = ms.filter((m) => (m.langs || []).includes(tool));
-    if (!fit.length) throw new Error(old.length ? `Update pocnote on ${old.map((m) => m.host).join(', ')} (run the join command again) so it can run %%${lang} cells.` : `None of your machines has ${name} installed (${ms.map((m) => m.host).join(', ')}).`);
-    const m = bestOf(fit); extra.where = 'pc'; extra.host = m.host; extra.why = `a ${name} cell`;
-    runningOn.set(c.id, m.aid);
-    try { return await runPc(c.src, out, m.aid); } finally { runningOn.delete(c.id); }
+    throw new Error(ms.length ? `None of your machines has ${name} installed (${ms.map((m) => m.host).join(', ')}).` : `${name} cells run on one of your machines with ${name} installed. Add a machine under Where code runs.`);
+  }
+  // Compile and run a whole program (challenge checks): a machine that has the language, else Wandbox.
+  async function runCompiled(k, code, out) {
+    const extra = {}; const c = { id: uid(), src: `%%${k}\n${code}` };
+    const ok = await runLang(c, k, out, () => {}, extra, null);
+    return { ok, where: extra.where === 'pc' ? `on ${extra.host}` : extra.where === 'cloud' ? 'on Wandbox' : '' };
   }
   async function runAuto(c, out, show, extra, force, debug) {
     const lang = cellLang(c.src);
@@ -1140,7 +1224,7 @@ import { makeBoard } from './board.js';
   const GB = (b) => (b ? `${Math.round(b / 1e9)} GB` : '');
   const gpuName = (m) => (m.gpus && m.gpus.length ? m.gpus.map((g) => g.name.replace(/^NVIDIA (GeForce )?/, '')).join(', ') : '');
   const machineLine = (m) => [gpuName(m) ? `GPU: ${gpuName(m)}` : 'No GPU', m.cpus ? `${m.cpus} CPUs` : '', GB(m.ram), (m.mods || []).includes('torch') ? 'PyTorch' : '',
-    (m.langs || []).filter((l) => !['sh', 'cmd', 'bash', 'zsh', 'pwsh', 'powershell'].includes(l)).map((l) => LANG_NAME[l] || l).join(', ')].filter(Boolean).join(' · ');
+    (m.langs || []).filter((l) => !['sh', 'cmd', 'bash', 'zsh', 'pwsh', 'powershell'].includes(l)).map((l) => (langOf(l) || {}).name || l).filter((v, i, a) => a.indexOf(v) === i).join(', ')].filter(Boolean).join(' · ');
   const machinesNote = () => { const on = onlineMachines(); return on.length === 1 ? `Connected to ${on[0].host}` : `${on.length} machines connected`; };
   function setPc(state, note) { pc.state = state; if (note) pc.note = note; paintRuntime(); }
   function failPending(text, aid) {
@@ -1646,7 +1730,7 @@ def __pikko_figs():
       ${isTouch ? '' : `<div class="set"><span>Keys</span>${seg('keymap', [['default', 'Standard'], ['vim', 'Vim']])}</div>`}
       ${sw('complete', 'Suggest names as I type')}
       <details class="setrow"><summary><span>Fun</span><em>${[prefs.corgi && 'Corgi', prefs.kitty && 'Kitty', prefs.crab && 'Crab', prefs.power !== 'off' && prefs.power && 'Power'].filter(Boolean).join(', ') || 'Off'}</em></summary>
-        ${sw('corgi', 'Corgi mode')}${sw('kitty', 'Kitty mode')}${sw('crab', 'Crab mode')}
+        ${sw('corgi', 'Corgi mode')}${sw('kitty', 'Kitty mode')}${sw('crab', 'Crab mode')}${sw('party', 'Celebrations')}
         <div class="set"><span>Power level</span>${seg('power', [['off', 'Off'], ['sparks', 'Sparks'], ['shake', 'Sparks + shake']])}</div>
         <small class="dim">Animals walk along the top bar now and then. Power level reacts as you type, with a combo counter.</small>
       </details>
@@ -2235,9 +2319,22 @@ def __pikko_figs():
     p.notebooks.unshift(nb); touch(p, nb); go(`n-${p.id}-${nb.id}`);
     toast('Opened in a notebook. Change it and run it as much as you like.', 4000);
   }
-  const learn = makeLearn({ $, esc, toast, setTop, actions, go, store, prefs, workerCall, phoneReady: () => phoneReady, ICON, DEVICE, showPop, confirmDlg, tabs: (on) => homeTabs(on),
-    sprite: (k) => SPRITES[k] || '', openCodeAsNotebook });
-  const live = makeLive({ RELAY, store, prefs, savePrefs, toast, esc, cellOf, uid,
+  let challenges = null; // set up below
+  const account = makeAccount({ RELAY, store, toast, esc, openSheet, closeSheet, confirmDlg,
+    onChange: () => { if (route.view === 'learn' || route.view === 'challenges' || route.view === 'home') render(); }, statsNow: () => challenges && challenges.pushStats() });
+  $('acctBtn').addEventListener('click', () => account.open());
+  $('funBtn').addEventListener('click', openFun);
+  if (!prefs.funSeen) $('funBtn').classList.add('pulse');
+  account.handleHash(location.hash);
+  if (account.signedIn()) account.syncAll().catch(() => {});
+  const syncedStore = { get: store.get, set: (k, v) => { store.set(k, v); if (k === 'pnb.learn') account.changed('learn'); if (k === 'pnb.chal') account.changed('challenges'); } };
+  const learn = makeLearn({ $, esc, toast, setTop, actions, go, store: syncedStore, prefs, workerCall, phoneReady: () => phoneReady, ICON, DEVICE, showPop, confirmDlg, tabs: (on) => homeTabs(on),
+    sprite: (k) => SPRITES[k] || '', openCodeAsNotebook, celebrate: (sz) => fun.celebrate(sz) });
+  challenges = makeChallenges({ $, esc, toast, setTop, actions, go, store: syncedStore, prefs, savePrefs, openSheet, closeSheet, showPop, confirmDlg, ICON, langs, account,
+    md: (t) => DOMPurify.sanitize(marked.parse(String(t))), tabs: (on) => homeTabs(on), PYODIDE: '0.29.4', openCodeAsNotebook,
+    loadMode: (k) => { const m = { python: 'python', javascript: 'javascript', cpp: 'clike', java: 'clike' }[k]; return CodeMirror.modes[m] ? Promise.resolve() : loadScript(`${CM}mode/${m}/${m}.min.js`); },
+    runCompiled: (k, code, out) => runCompiled(k, code, out), celebrate: (size) => fun && fun.celebrate && fun.celebrate(size), react: (what) => fun && fun.react && fun.react(what) });
+  const live = makeLive({ RELAY, store, prefs, savePrefs, toast, esc, cellOf, uid, member: () => account.user(), wsTicket: () => account.wsTicket(),
     onRemote: (s) => applyRemote(s), onPeers: (s) => paintLive(s), onCursor: () => showCursors() });
   liveHook = (nb) => { const s = live.get(nb); if (s) live.push(s); };
   render();

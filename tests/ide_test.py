@@ -172,7 +172,7 @@ with sync_playwright() as p:
     pg.keyboard.press("Control+Enter"); o = last_out(pg)
     check("an unknown %% line stays Python (and fails as Python)", "SyntaxError" in o, o)
     sheet_txt = (pg.click("#runtime"), pg.wait_for_timeout(600), pg.locator("#computeSheet").inner_text())[2]
-    check("the machine lists its languages", "Node.js" in sheet_txt and "C++" in sheet_txt, sheet_txt[:400])
+    check("the machine lists its languages", "JavaScript" in sheet_txt and "C++" in sheet_txt, sheet_txt[:400])
     pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
     pg.screenshot(path=f"{SHOTS}/languages.png", full_page=True)
 

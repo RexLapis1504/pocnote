@@ -1,13 +1,22 @@
 {
-  // pocnote relay: pairing rooms for computers, plus Kaggle and Colab pass-through.
+  // pocnote relay: pairing rooms for computers, Kaggle and Colab pass-through, and member accounts.
   "name": "pocnote-relay",
   "main": "src/index.js",
   "compatibility_date": "2026-12-10",
+  "compatibility_flags": ["nodejs_compat"],
   "durable_objects": {
-    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+    "bindings": [
+      { "name": "ROOMS", "class_name": "Room" },
+      { "name": "ACCOUNTS", "class_name": "Accounts" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Room"] },
+    { "tag": "v2", "new_sqlite_classes": ["Accounts"] }
+  ],
   "vars": {
     "APP_ORIGINS": "https://pocnote.pages.dev"
   }
+  // Sign in with GitHub / Google switch on when these secrets are set (wrangler secret put ...):
+  // GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
 }

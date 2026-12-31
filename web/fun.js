@@ -1,6 +1,6 @@
 // Just for fun, like Colab's Miscellaneous settings: little animals walk along the top bar, and
 // Power level throws sparks (and can shake the editor) while you type, with a combo counter.
-// All drawings are pocnote's own. Off by default; motion stops if the device asks for reduced motion.
+// All drawings are pocnote's own. Animals and Power are off by default (celebrations are on); motion stops if the device asks for reduced motion.
 
 export const SPRITES = {
   corgi: `<svg viewBox="0 0 64 40" width="56" height="35" aria-hidden="true">
@@ -75,5 +75,39 @@ export function makeFun(prefs) {
     cm.on('inputRead', () => spark(cm));
     cm.on('keydown', (_, e) => { if (e.key === 'Backspace' || e.key === 'Enter') spark(cm); });
   }
-  return { apply, attach, walk };
+  // ---------- reacting to what you do ----------
+  let lastWalk = 0;
+  function trot(kind) { if (Date.now() - lastWalk < 5000) return; lastWalk = Date.now(); walk(kind); }
+  // Kitty mode: a cat naps in the corner, wakes up when you run code, and dozes off again.
+  let nap = null; let napTimer = null;
+  function napper() {
+    if (!prefs.kitty || calm()) { if (nap) { nap.remove(); nap = null; } return; }
+    if (!nap) {
+      nap = document.createElement('div'); nap.className = 'napper asleep'; nap.innerHTML = `${SPRITES.kitty}<i class="zz">z<b>z</b><u>z</u></i>`;
+      nap.title = 'Kitty mode. Run some code to wake her up.'; nap.addEventListener('click', () => react('ok'));
+      document.body.appendChild(nap);
+    }
+  }
+  function wake() { if (!nap) return; nap.classList.remove('asleep'); nap.classList.add('awake'); clearTimeout(napTimer); napTimer = setTimeout(() => { if (nap) { nap.classList.remove('awake'); nap.classList.add('asleep'); } }, 6000); }
+  function react(what) {
+    if (calm()) return;
+    if (what === 'run') { wake(); return; }
+    if (what === 'ok') { wake(); if (prefs.corgi) trot('corgi'); return; }
+    if (what === 'fail' && prefs.crab) trot('crab');
+  }
+  // Celebrations: a burst of confetti when you solve something. On unless turned off.
+  function celebrate(size = 'small') {
+    if (prefs.party === false || calm()) return;
+    const n = size === 'big' ? 90 : 36; const host = document.createElement('div'); host.className = 'confetti'; host.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i < n; i++) {
+      const p = document.createElement('i'); const x = (Math.random() - 0.5) * (size === 'big' ? 900 : 500); const y = 180 + Math.random() * 420;
+      p.style.cssText = `--x:${x}px;--y:${y}px;--r:${(Math.random() * 2 - 1) * 720}deg;--d:${0.9 + Math.random() * 0.9}s;background:${COLORS[i % COLORS.length]};${i % 3 === 0 ? 'border-radius:50%;' : ''}width:${6 + Math.random() * 6}px;height:${8 + Math.random() * 8}px`;
+      host.appendChild(p);
+    }
+    document.body.appendChild(host); setTimeout(() => host.remove(), 2200);
+    if (size === 'big') { const list = animals(); if (list.length) setTimeout(() => walk(list.includes('corgi') ? 'corgi' : list[0]), 300); }
+  }
+  const _apply = apply;
+  function applyAll() { _apply(); napper(); }
+  return { apply: applyAll, attach, walk, react, celebrate };
 }

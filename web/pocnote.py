@@ -15,7 +15,7 @@ Press Ctrl+C to stop. Run with --new for a new pairing code.
 import base64, json, os, platform, queue, random, secrets, signal, socket, ssl, struct, subprocess, sys, threading, time
 import urllib.parse, urllib.request
 
-VERSION = "1.3"
+VERSION = "1.4"
 RELAY = os.environ.get("POCNOTE_RELAY", "wss://pocnote-relay.ebhanan-sai.workers.dev")
 APP = os.environ.get("POCNOTE_APP", "https://pocnote.pages.dev")
 ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -194,6 +194,8 @@ _LANGS = {
     "go": (".go", [["go", "run", "{f}"]]), "java": (".java", [["java", "{f}"]]),
     "c": (".c", [["gcc", "-O2", "{f}", "-o", "{x}", "-lm"], ["{x}"]]), "cpp": (".cpp", [["g++", "-O2", "-std=c++17", "{f}", "-o", "{x}"], ["{x}"]]),
     "c++": (".cpp", [["g++", "-O2", "-std=c++17", "{f}", "-o", "{x}"], ["{x}"]]), "rust": (".rs", [["rustc", "-O", "{f}", "-o", "{x}"], ["{x}"]]),
+    "swift": (".swift", [["swift", "{f}"]]), "haskell": (".hs", [["runghc", "{f}"]]),
+    "kotlin": (".kt", [["kotlinc", "{f}", "-include-runtime", "-d", "{x}.jar"], ["java", "-jar", "{x}.jar"]]),
     "powershell": (".ps1", [["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "{f}"]]), "pwsh": (".ps1", [["pwsh", "-NoProfile", "-File", "{f}"]]),
     "cmd": (".bat", [["cmd", "/c", "{f}"]]), "bat": (".bat", [["cmd", "/c", "{f}"]]),
 }
@@ -658,7 +660,7 @@ def machine_info():
             pass
     import shutil
     tools = {"bash": "bash", "sh": "sh", "zsh": "zsh", "node": "node", "ruby": "ruby", "perl": "perl", "php": "php", "r": "Rscript", "julia": "julia",
-             "lua": "lua", "go": "go", "java": "java", "c": "gcc", "cpp": "g++", "rust": "rustc", "powershell": "powershell", "pwsh": "pwsh", "cmd": "cmd"}
+             "lua": "lua", "go": "go", "java": "java", "c": "gcc", "cpp": "g++", "rust": "rustc", "swift": "swift", "haskell": "runghc", "kotlin": "kotlinc", "powershell": "powershell", "pwsh": "pwsh", "cmd": "cmd"}
     langs = [k for k, t in tools.items() if shutil.which(t)]
     return {"cpus": os.cpu_count() or 1, "ram": _ram(), "gpus": _gpus(), "mods": mods, "langs": langs}
 
@@ -742,13 +744,13 @@ def git_op(m, emit, frm):
         import tempfile, shutil
         d = tempfile.mkdtemp(prefix="pn-nx-")
         try:
-            out = _nxhuman(d)
+            out = _nxhuman(d, m.get("stack"))
             return {"files": {n: open(os.path.join(d, n), encoding="utf-8").read() for n in (".rules", ".nxlogs") if os.path.isfile(os.path.join(d, n))}, "out": out}
         finally:
             shutil.rmtree(d, ignore_errors=True)
     repo = _find_repo(m.get("repo") or "")
     if op == "nxhuman":
-        return {"out": _nxhuman(repo), **_status(repo)}
+        return {"out": _nxhuman(repo, m.get("stack")), **_status(repo)}
     if op == "grep":
         q = (m.get("q") or "").strip()
         if not q: return {"hits": []}
@@ -836,12 +838,13 @@ EXT_LANG = {"py": "python", "sh": "bash", "js": "node", "mjs": "node", "ts": "ts
             "go": "go", "java": "java", "c": "c", "cpp": "cpp", "cc": "cpp", "cxx": "cpp", "rs": "rust", "ps1": "powershell", "bat": "cmd", "cmd": "cmd"}
 
 
-def _nxhuman(folder):
+def _nxhuman(folder, stack=None):
     import shutil
     npx = shutil.which("npx") or shutil.which("npx.cmd")
     if not npx:
         raise ValueError("nxHuman needs Node.js (npx) on this machine. Install Node.js 18 or newer, then try again.")
-    r = subprocess.run([npx, "-y", "nxhuman"], cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+    extra = ["--stack", stack] if stack in ("python", "nextjs") else []  # older nxHuman versions ignore it
+    r = subprocess.run([npx, "-y", "nxhuman", *extra], cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
     if r.returncode != 0 or not os.path.isfile(os.path.join(folder, ".rules")):
         raise ValueError("nxHuman did not finish: " + ((r.stdout or "") + (r.stderr or "")).strip()[-400:])
     return (r.stdout or "").strip()[-600:]

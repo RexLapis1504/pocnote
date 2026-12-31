@@ -46,10 +46,27 @@ Live: https://pocnote.pages.dev
 - Colab and Jupyter shortcuts (Ctrl+M H lists them) and optional Vim keys.
 - Customise: theme, code size, keys, suggestions, AI; everything else under More.
 
+## Accounts, languages, challenges and fun
+
+- **Accounts:** a unique @handle, made with a passkey, GitHub or Google (or a code from a signed-in device, or a recovery key). The relay's `Accounts` Durable Object keeps the handle, name, colour, passkey public keys, hashed session tokens and recovery keys, and, only for members who sign in, Learn and challenge progress. Live sessions show relay-checked names with a ✓.
+- **Languages:** a cell's first line picks it (`%%cpp`, `%%sql`, `%%java` …). JavaScript, TypeScript, SQL (sql.js) and Lua (wasmoon) run in the browser. Compiled languages run on a machine that has them, or on [Wandbox](https://wandbox.org) after a one-time OK; only the cell you run is sent.
+- **Challenges:** 30 problems with typed signatures; `web/challenges.js` writes the starter code and a test program for Python, JavaScript, C++ and Java, and judges the output (Accepted, Wrong Answer, Runtime Error, Compile Error, Time Limit Exceeded). Plus a 20-question quiz and a leaderboard for members who opt in.
+- **Learn:** Corgi Quest, Python Basics, DSA, AI from Scratch and Deep Learning (52 lessons).
+- **Fun:** the paw button: corgi, kitty and crab modes, celebrations and power level.
+- **AI rules:** the AI rules panel reads and edits nxHuman's `.rules` and `.nxlogs` (see `web/rules.js`).
+
+### Turning on Sign in with GitHub and Google
+
+Passkeys work with no setup. GitHub and Google need an app registration each; the relay hides the buttons until their secrets exist.
+
+1. GitHub → Settings → Developer settings → OAuth Apps → New OAuth App. Homepage URL `https://pocnote.pages.dev`. Authorization callback URL `https://pocnote-relay.ebhanan-sai.workers.dev/auth/github/callback`. Make a client secret.
+2. Google Cloud console → APIs & Services → OAuth consent screen (External; app name pocnote; scopes `openid`, `profile`, `email`), then Credentials → Create credentials → OAuth client ID → Web application. Authorized redirect URI `https://pocnote-relay.ebhanan-sai.workers.dev/auth/google/callback`.
+3. In `relay/`: `npx.cmd wrangler secret put GITHUB_CLIENT_ID`, then `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (paste each value when asked). No redeploy is needed.
+
 ## Deploy
 
 ```bash
-cd relay && npx wrangler deploy                                         # the relay (once, and after relay changes)
+(cd relay && npm install) && npx wrangler deploy --config relay/wrangler.jsonc   # the relay; the root's wrangler also runs on Node 22.16
 npx wrangler pages deploy web --project-name pocnote --branch main      # the app (Windows PowerShell: npx.cmd)
 ```
 
@@ -83,10 +100,22 @@ python3 tests/fake_hosts.py 8103 &
 python3 tests/ide2_test.py http://127.0.0.1:8091/app.html
 python3 tests/learn_content_test.py                          # every lesson's answer passes, no starter does
 python3 tests/board_test.py http://127.0.0.1:8091/app.html    # example projects and the project board (needs fake_github.py)
+
+# accounts (passkeys with Chromium's virtual authenticator; GitHub and Google through tests/fake_oauth.py on 8104),
+# challenges, languages on a stand-in Wandbox (tests/fake_wandbox.py on 8105), fun modes and the AI rules panel.
+# The relay for these also gets: --var GITHUB_CLIENT_ID:test-gh --var GITHUB_CLIENT_SECRET:test
+#   --var GITHUB_AUTH_URL:http://127.0.0.1:8104/gh/authorize --var GITHUB_TOKEN_URL:http://127.0.0.1:8104/gh/token
+#   --var GITHUB_USER_URL:http://127.0.0.1:8104/gh/user (and the same GOOGLE_* with /gg/)
+python3 tests/fake_oauth.py & python3 tests/fake_wandbox.py &
+python3 tests/account_test.py http://localhost:8091/app.html   # passkeys need a name, not an IP address
+python3 tests/round3_test.py http://127.0.0.1:8091/app.html
+node tests/challenge_test.mjs                                # every problem's reference solutions pass in 4 languages
 ```
 
 ## Privacy
 
 - Notebooks live in the browser's storage. The opt-in run log stores timings and sizes, never code.
+- Accounts are optional. For a member the relay stores the handle, display name, colour, passkey public keys, and SHA-256 hashes of session tokens and the recovery key; Learn and challenge progress only after sign-in. Notebooks and code never go to the relay.
+- Wandbox gets only the cell or challenge program you run, after a one-time OK on each device.
 - The relay stores only each pairing room's key. Kaggle tokens and Google sign-ins travel with each request and are never stored or logged.
 - A pairing code is 10 characters (about 50 bits) and is tied to the first computer that used it.

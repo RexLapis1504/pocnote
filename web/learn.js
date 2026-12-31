@@ -18,7 +18,7 @@ export function makeLearn(ui) {
   const unlocked = (p, l) => l.index === 0 || !!p.done[l.track.lessons[l.index - 1].id];
   const nextOf = (p) => ALL.find((l) => !p.done[l.id] && unlocked(p, l));
   const md = (t) => (window.DOMPurify && window.marked ? DOMPurify.sanitize(marked.parse(t)) : esc(t));
-  const trackIcon = (t) => (t.icon === 'corgi' ? sprite('corgi') : `<b class="ticon">${{ py: 'Py', dsa: '{ }', ai: 'AI' }[t.icon] || '•'}</b>`);
+  const trackIcon = (t) => (t.icon === 'corgi' ? sprite('corgi') : `<b class="ticon">${{ py: 'Py', dsa: '{ }', ai: 'AI', dl: 'DL' }[t.icon] || '•'}</b>`);
 
   // ---------- the Learn home ----------
   function renderHome() {
@@ -123,6 +123,7 @@ export function makeLearn(ui) {
     }
     const up = levelOf(p.xp).n > before;
     const nx = nextOf(p) && (L.track.lessons[L.index + 1] || nextOf(p));
+    ui.celebrate && ui.celebrate(first ? 'big' : 'small');
     feedback('win', '', `<div class="lwin"><b>${first ? ['Brilliant!', 'You got it!', 'Nailed it!', 'Great work!'][Math.floor(Math.random() * 4)] : 'Correct again!'}</b>
       ${first ? `<span class="lplus">+${L.xp} XP</span>` : ''}${up ? `<span class="lplus">Level up: ${esc(levelOf(p.xp).name)}!</span>` : ''}
       ${got.map((b) => `<span class="lplus">${b.icon} ${esc(b.name)}</span>`).join('')}
