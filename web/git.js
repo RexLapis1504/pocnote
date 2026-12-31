@@ -1,89 +1,122 @@
-// pocnote Git: open a GitHub repository inside pocnote, browse and edit its files, then Pull and
-// Commit & push with one button each. It talks to the GitHub API straight from this browser with
-// your own token, which stays in this browser. Changes you have not pushed are kept here too.
+// pocnote projects and Git. One view for every place code lives:
+//  - projects in this browser (plain files and scripts, no Git),
+//  - repositories on GitHub, GitLab and Bitbucket, through their APIs with the person's own token,
+//  - repositories on the person's machines, through that machine's own git and sign-in.
+// Browse and edit files, Run a file, search inside files, and Pull or Commit & push with one button.
+import { HOSTS, makeHost } from './hosts.js';
+
 export function makeGit(ui) {
-  const { $, esc, toast, ask, confirmDlg, setTop, actions, go, store, prefs, savePrefs, showPop, loadScript, ICON, DEVICE, fmtAgo, openAsNotebook, machines, machineGit, machineTests, openSheet, closeSheet } = ui;
-  const API = (store.get('pnb.ghApi', '') || 'https://api.github.com').replace(/\/+$/, ''); // tests point this at a stand-in
+  const { $, esc, toast, ask, confirmDlg, setTop, actions, go, store, prefs, savePrefs, showPop, loadScript, ICON, DEVICE, fmtAgo, openAsNotebook, machines, machineGit, machineTests, openSheet, closeSheet, runFile } = ui;
   const CM = 'https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/';
   const MODES = { py: 'python', js: 'javascript', mjs: 'javascript', ts: 'javascript', tsx: 'jsx', jsx: 'jsx', json: 'javascript', md: 'markdown', html: 'htmlmixed', htm: 'htmlmixed', css: 'css',
-    sh: 'shell', bash: 'shell', yml: 'yaml', yaml: 'yaml', c: 'clike', h: 'clike', cpp: 'clike', cc: 'clike', java: 'clike', cs: 'clike', go: 'go', rs: 'rust', sql: 'sql', r: 'r', rb: 'ruby', toml: 'toml' };
-  const MIME = { ts: 'text/typescript', tsx: 'text/typescript-jsx', json: 'application/json', c: 'text/x-csrc', h: 'text/x-csrc', cpp: 'text/x-c++src', cc: 'text/x-c++src', java: 'text/x-java', cs: 'text/x-csharp' };
+    sh: 'shell', bash: 'shell', yml: 'yaml', yaml: 'yaml', c: 'clike', h: 'clike', cpp: 'clike', cc: 'clike', hpp: 'clike', java: 'clike', cs: 'clike', kt: 'clike', go: 'go', rs: 'rust', sql: 'sql', r: 'r', rb: 'ruby', toml: 'toml', lua: 'lua', jl: 'julia', pl: 'perl', ps1: 'powershell' };
+  const MIME = { ts: 'text/typescript', tsx: 'text/typescript-jsx', json: 'application/json', c: 'text/x-csrc', h: 'text/x-csrc', cpp: 'text/x-c++src', cc: 'text/x-c++src', hpp: 'text/x-c++src', java: 'text/x-java', cs: 'text/x-csharp', kt: 'text/x-kotlin' };
+  const RUNNABLE = new Set(['py', 'js', 'mjs', 'ts', 'sh', 'rb', 'pl', 'php', 'r', 'jl', 'lua', 'go', 'java', 'c', 'cpp', 'cc', 'cxx', 'rs', 'ps1', 'bat', 'cmd', 'html', 'htm', 'md']);
   const ext = (p) => (p.split('/').pop().split('.').length > 1 ? p.split('.').pop().toLowerCase() : '');
-  const b64dec = (b) => new TextDecoder().decode(Uint8Array.from(atob(String(b).replace(/\s/g, '')), (c) => c.charCodeAt(0)));
+  const BROWSER = new Set(['gh', 'gl', 'bb']); // hosts reached from this browser
+  const hostOf = (k) => makeHost(k, { store, prefs });
+  const tokenOf = (k) => (k === 'gh' ? prefs.ghToken : k === 'gl' ? prefs.glToken : prefs.bbToken);
+  const routeOf = (k, owner, name, branch) => (k === 'gh' ? `repo/${owner}/${name}` : `${k}/${owner}/${name}`) + (branch ? `@${branch}` : '');
 
-  let repos = null; // the user's repos, once loaded
-  let st = null; // the open repository
+  let repos = {}; // each host's repo list, once loaded
+  let st = null; // the open project or repository
   let ed = null;
   let treeTimer = null;
 
-  async function gh(path, opts = {}) {
-    let r;
+  // ---------- projects in this browser ----------
+  const localList = () => store.get('pnb.local', []);
+  const localFiles = (id) => store.get(`pnb.local.${id}`, {});
+  const saveLocal = (id, files) => { store.set(`pnb.local.${id}`, files); const l = localList(); const p = l.find((x) => x.id === id); if (p) { p.updated = Date.now(); store.set('pnb.local', l); } };
+  const STARTERS = {
+    'main.py': 'from helpers import greet\n\nname = "pocnote"\nprint(greet(name))\nfor i in range(1, 4):\n    print(i, "x", i, "=", i * i)\n',
+    'helpers.py': 'def greet(who):\n    return f"Hello, {who}!"\n',
+    'README.md': '# My project\n\nPress **Run** on `main.py`. Files in this project can import each other.\n',
+  };
+  async function newLocal() {
+    const name = await ask('New project', 'My project', 'Create', 'Project name'); if (!name) return;
+    const id = Math.random().toString(36).slice(2, 10);
+    store.set('pnb.local', [{ id, name, updated: Date.now() }, ...localList()]);
+    store.set(`pnb.local.${id}`, { ...STARTERS });
+    go(`local/${id}`);
+  }
+
+  // ---------- connect a host ----------
+  async function connect(k, token, email) {
+    if (k === 'gh') prefs.ghToken = token.trim(); else if (k === 'gl') prefs.glToken = token.trim(); else { prefs.bbToken = token.trim(); prefs.bbEmail = (email || '').trim(); }
     try {
-      r = await fetch(path.startsWith('http') ? path : API + path, { ...opts, headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${prefs.ghToken}`, 'X-GitHub-Api-Version': '2022-11-28', ...(opts.body ? { 'Content-Type': 'application/json' } : {}) } });
-    } catch { throw new Error('Cannot reach GitHub. Check your connection.'); }
-    if (r.status === 204) return null;
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) {
-      const msg = r.status === 401 ? 'GitHub did not accept the token. Make a new one and connect again.'
-        : r.status === 403 && /rate limit/i.test(j.message || '') ? 'GitHub’s request limit is reached. Wait a few minutes.'
-          : r.status === 403 || (r.status === 404 && opts.method && opts.method !== 'GET') ? 'The token is not allowed to do that. Give it Contents: Read and write for this repository.'
-            : r.status === 404 ? 'Not found on GitHub. Check the name, or that the token can see this repository.'
-              : r.status === 409 ? 'This repository is empty. Add a first file on GitHub, then open it here.'
-                : `GitHub answered ${r.status}${j.message ? `: ${j.message}` : ''}.`;
-      const e = new Error(msg); e.status = r.status; throw e;
-    }
-    return j;
+      const u = await hostOf(k).me();
+      if (k === 'gh') prefs.ghUser = u; else if (k === 'gl') prefs.glUser = u; else prefs.bbUser = u;
+      savePrefs(); delete repos[k]; toast(`Connected to ${HOSTS[k].name} as ${u}.`);
+    } catch (err) { disconnect(k, true); throw err; }
+  }
+  function disconnect(k, quiet) {
+    if (k === 'gh') { prefs.ghToken = ''; prefs.ghUser = ''; } else if (k === 'gl') { prefs.glToken = ''; prefs.glUser = ''; } else { prefs.bbToken = ''; prefs.bbUser = ''; prefs.bbEmail = ''; }
+    savePrefs(); delete repos[k]; if (!quiet) renderRepos();
+  }
+  const connectForm = (k, big) => {
+    const H = HOSTS[k]; const id = k;
+    return `<div class="gitconnect${big ? '' : ' small'}">${big ? `<h2>Work on a ${H.name} repository</h2><p>Browse a repo, edit files, then pull and push with one button, without leaving pocnote.</p>` : ''}
+      <ol class="steps">
+        <li><b>Make a token on ${H.name}</b><div class="prow"><a class="btn" href="${H.tokenUrl}" target="_blank" rel="noopener">Open ${H.name} token page</a></div><small>${H.how}</small></li>
+        <li><b>Paste it here</b>${k === 'bb' ? `<div class="pair"><input id="${id}Email" type="email" placeholder="Atlassian email" autocomplete="off" spellcheck="false" aria-label="Atlassian email"></div>` : ''}
+          <div class="pair"><input id="${id}Tok" type="password" placeholder="${H.ph}" autocomplete="off" spellcheck="false" aria-label="${H.name} token"><button class="btn primary" id="${id}Go">Connect</button></div>
+          <small>The token stays in this browser. pocnote sends it only to ${H.name}.</small></li></ol>
+      <p class="note" id="${id}Err" data-s="error" hidden></p></div>`;
+  };
+  function bindConnect(k) {
+    const btn = $(`${k}Go`); if (!btn) return;
+    const go2 = async () => {
+      const v = $(`${k}Tok`).value; if (!v.trim()) { toast(`Paste your ${HOSTS[k].name} token first.`); return; }
+      btn.textContent = 'Checking…';
+      try { await connect(k, v, $(`${k}Email`) ? $(`${k}Email`).value : ''); renderRepos(); }
+      catch (err) { $(`${k}Err`).hidden = false; $(`${k}Err`).textContent = err.message; btn.textContent = 'Connect'; }
+    };
+    btn.onclick = go2; $(`${k}Tok`).onkeydown = (e) => { if (e.key === 'Enter') go2(); };
   }
 
-  // ---------- connect ----------
-  async function connect(token) {
-    prefs.ghToken = token.trim();
-    try { const u = await gh('/user'); prefs.ghUser = u.login; savePrefs(); repos = null; toast(`Connected to GitHub as ${u.login}.`); }
-    catch (err) { prefs.ghToken = ''; prefs.ghUser = ''; savePrefs(); throw err; }
-  }
-
-  // ---------- the repo list ----------
+  // ---------- the Repos screen ----------
   async function renderRepos() {
     setTop({ title: 'pocnote' }); document.body.classList.add('home');
     actions([]);
-    $('menuBtn').onclick = (e) => showPop(e.currentTarget, prefs.ghToken ? [{ label: 'Disconnect GitHub', act: () => { prefs.ghToken = ''; prefs.ghUser = ''; savePrefs(); repos = null; renderRepos(); } }] : [{ label: 'Open GitHub token page', act: () => window.open('https://github.com/settings/personal-access-tokens/new', '_blank', 'noopener') }]);
-    if (!prefs.ghToken) {
-      $('view').innerHTML = `${ui.tabs('repos')}<div class="gitconnect"><h2>Work on a GitHub repository</h2>
-        <p>Browse a repo, edit files, then pull and push with one button, without leaving pocnote.</p>
-        <ol class="steps">
-          <li><b>Make a token on GitHub</b><div class="prow"><a class="btn" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Open GitHub token page</a></div>
-            <small>Choose the repositories, then under <b>Repository permissions</b> set <b>Contents</b> to <b>Read and write</b>. Copy the token.</small></li>
-          <li><b>Paste it here</b><div class="pair"><input id="ghTok" type="password" placeholder="github_pat_…" autocomplete="off" spellcheck="false" aria-label="GitHub token"><button class="btn primary" id="ghGo">Connect</button></div>
-            <small>The token stays in this browser. pocnote sends it only to GitHub.</small></li></ol>
-        <p class="note" id="ghErr" data-s="error" hidden></p></div>`;
-      const go2 = async () => {
-        const v = $('ghTok').value; if (!v.trim()) { toast('Paste your GitHub token first.'); return; }
-        $('ghGo').textContent = 'Checking…';
-        try { await connect(v); renderRepos(); } catch (err) { $('ghErr').hidden = false; $('ghErr').textContent = err.message; $('ghGo').textContent = 'Connect'; }
-      };
-      $('ghGo').onclick = go2; $('ghTok').onkeydown = (e) => { if (e.key === 'Enter') go2(); };
-      $('view').insertAdjacentHTML('beforeend', '<div id="mRepos"></div>'); paintMachineRepos();
-      return;
-    }
-    $('view').innerHTML = `${ui.tabs('repos')}<div class="gitopen"><input id="ghRepo" placeholder="owner/repo or a GitHub link" autocomplete="off" spellcheck="false" aria-label="Repository"><button class="btn primary" id="ghOpen">Open</button></div>
+    const on = ['gh', 'gl', 'bb'].filter((k) => tokenOf(k));
+    $('menuBtn').onclick = (e) => showPop(e.currentTarget, [
+      { label: 'New project in this browser', act: newLocal },
+      ...on.map((k) => ({ label: `Disconnect ${HOSTS[k].name}`, act: () => disconnect(k) })),
+      ...['gh', 'gl', 'bb'].filter((k) => !tokenOf(k)).map((k) => ({ label: `Open ${HOSTS[k].name} token page`, act: () => window.open(HOSTS[k].tokenUrl, '_blank', 'noopener') }))]);
+    const lp = localList();
+    $('view').innerHTML = `${ui.tabs('repos')}
+      <h2 class="sec">Projects in this browser <small class="dim">plain files and scripts; Python runs here, other languages on your machines</small></h2>
+      <div class="cards" id="localList">${lp.map((p) => `<div class="card"><button class="grow" data-local="${esc(p.id)}"><span class="ctitle">${esc(p.name)}</span><small>${Object.keys(localFiles(p.id)).length} files · edited ${fmtAgo(p.updated)}</small><span class="crt">Project</span></button></div>`).join('')}
+        <button class="card newcard" id="newLocal"><span class="ctitle">+ New project</span><small>Start with main.py and a helper module</small></button></div>
       <div id="mRepos"></div>
-      <h2 class="sec">On GitHub <small class="dim">as ${esc(prefs.ghUser || '')}</small></h2><div id="repoList" class="cards"><p class="dim" style="padding:0 16px">Loading…</p></div>`;
+      ${on.includes('gh') ? '' : connectForm('gh', !on.length)}
+      ${on.length ? `<div class="gitopen"><input id="ghRepo" placeholder="owner/repo, or a GitHub, GitLab or Bitbucket link" autocomplete="off" spellcheck="false" aria-label="Repository"><button class="btn primary" id="ghOpen">Open</button></div>` : ''}
+      ${on.map((k) => `<h2 class="sec">On ${HOSTS[k].name} <small class="dim">as ${esc((k === 'gh' ? prefs.ghUser : k === 'gl' ? prefs.glUser : prefs.bbUser) || '')}</small></h2><div id="${k === 'gh' ? 'repoList' : `${k}List`}" class="cards" data-host="${k}"><p class="dim" style="padding:0 16px">Loading…</p></div>`).join('')}
+      ${['gl', 'bb'].filter((k) => !on.includes(k)).map((k) => `<details class="hostmore"><summary>Connect ${HOSTS[k].name}</summary>${connectForm(k, false)}</details>`).join('')}`;
+    ['gh', 'gl', 'bb'].forEach(bindConnect);
+    $('newLocal').onclick = newLocal;
+    $('localList').onclick = (e) => { const b = e.target.closest('[data-local]'); if (b) go(`local/${b.dataset.local}`); };
     paintMachineRepos();
     const open = () => {
-      const v = $('ghRepo').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/$/, '');
-      const m = v.match(/^([\w.-]+)\/([\w.-]+)(?:\/tree\/(.+))?$/);
-      if (!m) { toast('Type it as owner/repo, for example RexLapis1504/pocnote.'); return; }
-      go(`repo/${m[1]}/${m[2]}${m[3] ? `@${m[3]}` : ''}`);
+      const v = $('ghRepo').value.trim().replace(/\.git$/, '').replace(/\/$/, '');
+      let m;
+      if ((m = v.match(/^https?:\/\/gitlab\.com\/(.+?)\/([\w.-]+)(?:\/-\/tree\/(.+))?$/))) { go(routeOf('gl', m[1], m[2], m[3])); return; }
+      if ((m = v.match(/^https?:\/\/bitbucket\.org\/([\w.-]+)\/([\w.-]+)(?:\/src\/([^/]+))?/))) { go(routeOf('bb', m[1], m[2], m[3])); return; }
+      m = v.replace(/^https?:\/\/github\.com\//, '').match(/^([\w.-]+)\/([\w.-]+)(?:\/tree\/(.+))?$/);
+      if (!m) { toast('Type it as owner/repo, for example RexLapis1504/pocnote, or paste a link.'); return; }
+      go(routeOf(on.includes('gh') ? 'gh' : on[0], m[1], m[2], m[3]));
     };
-    $('ghOpen').onclick = open; $('ghRepo').onkeydown = (e) => { if (e.key === 'Enter') open(); };
-    try { if (!repos) repos = await gh('/user/repos?sort=pushed&per_page=60'); }
-    catch (err) { $('repoList').innerHTML = `<p class="note" data-s="error">${esc(err.message)}</p>`; return; }
-    const host = $('repoList'); if (!host) return;
-    host.innerHTML = repos.length ? repos.map((r) => `<div class="card"><button class="grow" data-repo="${esc(r.full_name)}"><span class="ctitle">${esc(r.name)}</span>
-        <small>${esc(r.owner.login)}${r.private ? ' · private' : ''} · ${esc(r.default_branch)} · pushed ${fmtAgo(Date.parse(r.pushed_at))}</small>
-        ${r.description ? `<p class="rdesc">${esc(r.description)}</p>` : ''}<span class="crt">${r.language ? esc(r.language) : 'Repository'}</span></button></div>`).join('')
-      : '<div class="empty"><b>No repositories</b>Type owner/repo above to open one the token can see.</div>';
-    host.onclick = (e) => { const b = e.target.closest('[data-repo]'); if (b) go(`repo/${b.dataset.repo}`); };
+    if ($('ghOpen')) { $('ghOpen').onclick = open; $('ghRepo').onkeydown = (e) => { if (e.key === 'Enter') open(); }; }
+    await Promise.all(on.map(async (k) => {
+      const host = document.querySelector(`[data-host="${k}"]`); if (!host) return;
+      try { if (!repos[k]) repos[k] = await hostOf(k).repos(); }
+      catch (err) { host.innerHTML = `<p class="note" data-s="error">${esc(err.message)}</p>`; return; }
+      host.innerHTML = repos[k].length ? repos[k].map((r) => `<div class="card"><button class="grow" data-repo="${esc(r.id)}" data-route="${esc(routeOf(k, r.owner, r.name))}"><span class="ctitle">${esc(r.name)}</span>
+          <small>${esc(r.owner)}${r.priv ? ' · private' : ''} · ${esc(r.branch)}${r.when ? ` · updated ${fmtAgo(Date.parse(r.when))}` : ''}</small>
+          ${r.desc ? `<p class="rdesc">${esc(r.desc)}</p>` : ''}<span class="crt">${r.lang ? esc(r.lang) : HOSTS[k].name}</span></button></div>`).join('')
+        : `<div class="empty"><b>No repositories</b>Type owner/repo above to open one the token can see.</div>`;
+      host.onclick = (e) => { const b = e.target.closest('[data-route]'); if (b) go(b.dataset.route); };
+    }));
   }
 
   // ---------- repositories on your machines (their own git and sign-in) ----------
@@ -91,104 +124,139 @@ export function makeGit(ui) {
     const host = $('mRepos'); if (!host) return;
     const ms = machines().filter((m) => m.git);
     if (!ms.length) { host.innerHTML = machines().length ? '<p class="dim" style="padding:0 16px">Your machines do not have git installed.</p>' : ''; return; }
-    host.innerHTML = `<h2 class="sec">On your machines <small class="dim">uses git and the sign-in already on each machine, so no token is needed</small></h2>${ms.map((m) => `<div class="mgit" data-aid="${esc(m.aid)}"><div class="mgh"><b>${esc(m.host)}</b><span class="grow"></span>
-        <input placeholder="https://github.com/owner/repo.git" aria-label="Repository address to clone on ${esc(m.host)}" spellcheck="false" autocomplete="off"><button class="btn sm" data-clone>Clone here</button></div>
+    host.innerHTML = `<h2 class="sec">On your machines <small class="dim">uses git and the sign-in already on each machine, so no token is needed</small><span class="grow"></span><button class="btn sm" id="pullAll" title="Pull every repository on every machine">${ICON.down}<span>Pull all</span></button></h2>${ms.map((m) => `<div class="mgit" data-aid="${esc(m.aid)}"><div class="mgh"><b>${esc(m.host)}</b><span class="grow"></span>
+        <input placeholder="https://github.com/owner/repo.git (GitHub, GitLab, Bitbucket…)" aria-label="Repository address to clone on ${esc(m.host)}" spellcheck="false" autocomplete="off"><button class="btn sm" data-clone>Clone here</button></div>
         <div class="cards" data-list><p class="dim" style="padding:0 4px">Loading…</p></div></div>`).join('')}`;
+    const lists = new Map();
     for (const m of ms) {
       const box = host.querySelector(`[data-aid="${CSS.escape(m.aid)}"]`);
       const list = box.querySelector('[data-list]');
       const load = async () => {
         try {
-          const r = await machineGit(m.aid, 'list');
+          const r = await machineGit(m.aid, 'list'); lists.set(m.aid, r.repos);
           list.innerHTML = r.repos.length ? r.repos.map((x) => `<div class="card"><button class="grow" data-mrepo="${esc(x.name)}"><span class="ctitle">${esc(x.name)}</span>
               <small>${esc(x.branch)}${x.changed ? ` · ${x.changed} changed` : ''}${x.ahead ? ` · ${x.ahead} to push` : ''}${x.behind ? ` · ${x.behind} to pull` : ''}</small>
-              <span class="crt">${esc((x.remote || 'no remote').replace(/^https:\/\/github\.com\//, ''))}</span></button></div>`).join('')
+              <span class="crt">${esc((x.remote || 'no remote').replace(/^https:\/\/(github\.com|gitlab\.com|bitbucket\.org)\//, ''))}</span></button>
+              <button class="icon" data-mpull="${esc(x.name)}" title="Pull ${esc(x.name)}" aria-label="Pull ${esc(x.name)}">${ICON.down}</button></div>`).join('')
             : `<p class="dim" style="padding:0 4px">No repositories in ${esc(r.root)} yet. Clone one above.</p>`;
         } catch (err) { list.innerHTML = `<p class="note" data-s="error">${esc(err.message)}</p>`; }
       };
-      list.onclick = (e) => { const b = e.target.closest('[data-mrepo]'); if (b) go(`mrepo/${m.aid}/${b.dataset.mrepo}`); };
+      list.onclick = async (e) => {
+        const p = e.target.closest('[data-mpull]');
+        if (p) { p.disabled = true; try { const r = await machineGit(m.aid, 'pull', { repo: p.dataset.mpull }); toast(/up to date/i.test(r.out) ? `${p.dataset.mpull} is up to date.` : `Pulled ${p.dataset.mpull} on ${m.host}.`); load(); } catch (err) { toast(err.message, 7000); p.disabled = false; } return; }
+        const b = e.target.closest('[data-mrepo]'); if (b) go(`mrepo/${m.aid}/${b.dataset.mrepo}`);
+      };
       box.querySelector('[data-clone]').onclick = async (e) => {
         const url = box.querySelector('input').value.trim(); if (!url) { toast('Paste the repository address first.'); return; }
         e.currentTarget.textContent = 'Cloning…'; e.currentTarget.disabled = true;
         try { const r = await machineGit(m.aid, 'clone', { url }); toast(`Cloned ${r.name} on ${m.host}.`); go(`mrepo/${m.aid}/${r.name}`); }
         catch (err) { toast(err.message, 7000); e.currentTarget.textContent = 'Clone here'; e.currentTarget.disabled = false; }
       };
-      load();
+      box.load = load; load();
     }
+    $('pullAll').onclick = async (e) => {
+      const btn = e.currentTarget; btn.disabled = true; btn.querySelector('span').textContent = 'Pulling…';
+      let ok = 0, fresh = 0; const bad = [];
+      await Promise.all(ms.map(async (m) => {
+        const rs = lists.get(m.aid) || (await machineGit(m.aid, 'list').then((r) => r.repos).catch(() => []));
+        for (const r of rs) {
+          try { const x = await machineGit(m.aid, 'pull', { repo: r.name }); ok++; if (!/up to date/i.test(x.out)) fresh++; }
+          catch (err) { bad.push(`${r.name} on ${m.host}: ${err.message}`); }
+        }
+      }));
+      toast(bad.length ? `Pulled ${ok}; ${bad.length} could not pull. ${bad[0]}` : ok ? `Pulled ${ok} repositor${ok === 1 ? 'y' : 'ies'}${fresh ? `, ${fresh} had new commits` : ', all up to date'}.` : 'No repositories to pull.', bad.length ? 9000 : 4000);
+      btn.disabled = false; btn.querySelector('span').textContent = 'Pull all';
+      host.querySelectorAll('.mgit').forEach((b) => b.load && b.load());
+    };
   }
 
-  // ---------- one repository ----------
-  const keyOf = () => `pnb.git.${st.owner}/${st.name}@${st.branch}`;
+  // ---------- one project or repository ----------
+  const keyOf = () => `pnb.git.${st.kind === 'gh' ? '' : `${st.kind}:`}${st.owner}/${st.name}@${st.branch}`;
   const saveChanges = () => store.set(keyOf(), st.changes);
-  const changed = () => (st.kind === 'm' ? [...st.mchanged.keys()] : Object.keys(st.changes));
+  const changed = () => (st.kind === 'm' ? [...st.mchanged.keys()] : st.kind === 'l' ? [] : Object.keys(st.changes));
+  const H = () => hostOf(st.kind);
+  const hostName = () => (st.kind === 'm' ? st.owner : st.kind === 'l' ? 'this browser' : HOSTS[st.kind].name);
   async function loadBranch() {
     if (st.kind === 'm') {
       const r = await machineGit(st.aid, 'info', { repo: st.name });
       return { branch: r.branch, files: r.files.map((p) => ({ path: p, sha: p })), msg: r.last, mchanged: new Map(r.changed.map((c) => [c.path, c.code])), ahead: r.ahead, behind: r.behind };
     }
-    const b = await gh(`/repos/${st.owner}/${st.name}/branches/${encodeURIComponent(st.branch)}`);
-    const head = b.commit.sha; const treeSha = b.commit.commit.tree.sha;
-    const t = await gh(`/repos/${st.owner}/${st.name}/git/trees/${treeSha}?recursive=1`);
-    return { head, treeSha, files: t.tree.filter((x) => x.type === 'blob'), truncated: t.truncated, when: b.commit.commit.committer.date, msg: b.commit.commit.message };
+    if (st.kind === 'l') return { files: Object.keys(localFiles(st.id)).map((p) => ({ path: p, sha: p })) };
+    return H().branch(st);
   }
+  const failView = (err) => { $('view').innerHTML = `<div class="gitconnect"><p class="note" data-s="error">${esc(err.message)}</p><div class="prow"><button class="btn" id="ghBack">Back to repos</button></div></div>`; $('ghBack').onclick = () => go('repos'); };
   async function renderRepo(r) {
-    const same = st && st.kind === (r.aid ? 'm' : 'gh') && st.aid === r.aid && st.owner === (r.owner || st.owner) && st.name === r.name && (!r.branch || st.branch === r.branch);
-    if (!same && r.aid) {
+    const kind = r.aid ? 'm' : r.local ? 'l' : r.host || 'gh';
+    const same = st && st.kind === kind && st.aid === r.aid && st.id === r.local && st.owner === (r.owner || st.owner) && st.name === (r.name || st.name) && (!r.branch || st.branch === r.branch);
+    if (!same && kind === 'm') {
       const mach = machines().find((m) => m.aid === r.aid);
-      st = { kind: 'm', aid: r.aid, owner: mach ? mach.host : 'machine', name: r.name, branch: '', files: [], changes: {}, mchanged: new Map(), text: new Map(), open: null, folded: new Set(), filter: '' };
+      st = { kind, aid: r.aid, owner: mach ? mach.host : 'machine', name: r.name, branch: '', files: [], changes: {}, mchanged: new Map(), text: new Map(), open: null, folded: new Set(), filter: '' };
       setTop({ title: r.name, back: 'Repos' });
       $('view').innerHTML = '<p class="dim" style="padding:16px">Opening the repository on your machine…</p>'; actions([]);
-      try { Object.assign(st, await loadBranch()); }
-      catch (err) { $('view').innerHTML = `<div class="gitconnect"><p class="note" data-s="error">${esc(err.message)}</p><div class="prow"><button class="btn" id="ghBack">Back to repos</button></div></div>`; $('ghBack').onclick = () => go('repos'); return; }
+      try { Object.assign(st, await loadBranch()); } catch (err) { failView(err); return; }
+    } else if (!same && kind === 'l') {
+      const p = localList().find((x) => x.id === r.local);
+      if (!p) { failView(new Error('That project is not in this browser.')); return; }
+      st = { kind, id: p.id, owner: 'local', name: p.name, branch: '', files: [], changes: {}, text: new Map(), open: null, folded: new Set(), filter: '' };
+      Object.assign(st, await loadBranch());
+      st.open = st.files.some((f) => f.path === 'main.py') ? 'main.py' : null;
     } else if (!same) {
-      st = { kind: 'gh', owner: r.owner, name: r.name, branch: r.branch || '', head: '', files: [], changes: {}, text: new Map(), open: null, folded: new Set(), filter: '' };
+      if (!tokenOf(kind)) { go('repos'); toast(`Connect ${HOSTS[kind].name} first.`); return; }
+      st = { kind, owner: r.owner, name: r.name, branch: r.branch || '', head: '', files: [], changes: {}, text: new Map(), open: null, folded: new Set(), filter: '' };
       setTop({ title: `${r.owner}/${r.name}`, back: 'Repos' });
-      $('view').innerHTML = '<p class="dim" style="padding:16px">Opening the repository…</p>'; actions([]);
+      $('view').innerHTML = `<p class="dim" style="padding:16px">Opening the repository on ${HOSTS[kind].name}…</p>`; actions([]);
       try {
-        st.defaultBranch = (await gh(`/repos/${st.owner}/${st.name}`)).default_branch;
+        st.defaultBranch = await H().defaultBranch(st);
         if (!st.branch) st.branch = st.defaultBranch;
         Object.assign(st, await loadBranch());
         st.changes = store.get(keyOf(), {});
-      } catch (err) { $('view').innerHTML = `<div class="gitconnect"><p class="note" data-s="error">${esc(err.message)}</p><div class="prow"><button class="btn" id="ghBack">Back to repos</button></div></div>`; $('ghBack').onclick = () => go('repos'); return; }
+      } catch (err) { failView(err); return; }
     }
     setTop({ title: st.name, back: 'Repos' }); document.body.classList.add('wide');
-    $('menuBtn').onclick = (e) => showPop(e.currentTarget, st.kind === 'm' ? [
-      { label: 'New file', act: newFile }, { label: 'New branch from here', act: newBranch }, { label: 'Merge a branch into this one', act: mergeInto },
-      { label: 'Run tests', act: runTests }, { label: 'History', act: showLog }] : [
-      { label: 'New file', act: newFile }, { label: 'New branch from here', act: newBranch },
-      { label: 'Pull requests', act: showPulls },
-      ...(st.defaultBranch && st.branch !== st.defaultBranch ? [{ label: `Open a pull request into ${st.defaultBranch}`, act: openPull }] : []),
-      { label: 'Merge a branch into this one', act: mergeInto },
-      { label: 'Open on GitHub', act: () => window.open(`https://github.com/${st.owner}/${st.name}/tree/${st.branch}`, '_blank', 'noopener') },
-      { sep: true }, { label: 'Throw away all my changes', danger: true, act: discardAll }]);
+    const common = [{ label: 'New file', act: newFile }, { label: 'Search in files', act: () => { $('gSearch') && $('gSearch').focus(); } }];
+    const rules = st.kind === 'l' ? [] : [{ label: 'Add AI rules (nxHuman)', act: addRules }];
+    $('menuBtn').onclick = (e) => showPop(e.currentTarget, st.kind === 'l' ? [...common,
+      { label: 'Rename project', act: renameLocal }, { label: 'Download all files', act: downloadLocal }, { sep: true }, { label: 'Delete project', danger: true, act: deleteLocal }]
+      : st.kind === 'm' ? [...common, { label: 'New branch from here', act: newBranch }, { label: 'Merge a branch into this one', act: mergeInto },
+        { label: 'Run tests', act: runTests }, { label: 'History', act: showLog }, ...rules] : [
+        ...common, { label: 'New branch from here', act: newBranch },
+        ...(st.kind === 'gh' ? [{ label: 'Pull requests', act: showPulls },
+          ...(st.defaultBranch && st.branch !== st.defaultBranch ? [{ label: `Open a pull request into ${st.defaultBranch}`, act: openPull }] : []),
+          { label: 'Merge a branch into this one', act: mergeInto }] : []),
+        ...rules,
+        { label: `Open on ${HOSTS[st.kind].name}`, act: () => window.open(H().web(st), '_blank', 'noopener') },
+        { sep: true }, { label: 'Throw away all my changes', danger: true, act: discardAll }]);
     paintRepo();
   }
   function paintRepo() {
     const n = changed().length;
     $('view').innerHTML = `<div class="gitbar">
-        <button class="chip" id="gBranch" title="Switch branch">${ICON.branch}<span>${esc(st.branch)}</span></button>
+        ${st.kind === 'l' ? `<span class="chip mchip" title="Saved in this browser">${ICON.branch}<span>In this browser</span></span>` : `<button class="chip" id="gBranch" title="Switch branch">${ICON.branch}<span>${esc(st.branch)}</span></button>`}
         <span class="gitwhen dim" title="${esc(st.msg || '')}">${esc((st.msg || '').split('\n')[0].slice(0, 60))}</span>
-        ${st.kind === 'm' ? `<span class="chip mchip" title="Uses git and the sign-in on this machine">${esc(st.owner)}${st.ahead ? ` · ${st.ahead} to push` : ''}${st.behind ? ` · ${st.behind} to pull` : ''}</span>` : ''}
+        ${st.kind === 'm' ? `<span class="chip mchip" title="Uses git and the sign-in on this machine">${esc(st.owner)}${st.ahead ? ` · ${st.ahead} to push` : ''}${st.behind ? ` · ${st.behind} to pull` : ''}</span>` : BROWSER.has(st.kind) && st.kind !== 'gh' ? `<span class="chip mchip">${HOSTS[st.kind].name}</span>` : ''}
         <span class="grow"></span>
         ${st.kind === 'm' ? '<button class="btn sm" id="gTest" title="Run the tests on this machine">Run tests</button>' : ''}
-        <button class="btn sm" id="gPull" title="Get the latest">${ICON.down}<span>Pull</span></button>
-        <button class="btn sm primary" id="gPush" ${n ? '' : 'disabled'} title="Commit your changes and push them to GitHub">${ICON.up}<span>Commit &amp; push${n ? ` (${n})` : ''}</span></button>
+        ${st.kind === 'l' ? '' : `<button class="btn sm" id="gPull" title="Get the latest">${ICON.down}<span>Pull</span></button>
+        <button class="btn sm primary" id="gPush" ${n ? '' : 'disabled'} title="Commit your changes and push them to ${esc(hostName())}">${ICON.up}<span>Commit &amp; push${n ? ` (${n})` : ''}</span></button>`}
       </div>
-      <div class="gitsplit${st.open ? ' hasfile' : ''}"><aside class="gtree"><input id="gFilter" placeholder="Find a file" value="${esc(st.filter)}" autocomplete="off" spellcheck="false" aria-label="Find a file"><div id="gList"></div></aside>
-        <section class="gfile" id="gFile"></section></div><div class="gout" id="gOut" hidden><div class="gouth"><b id="gOutT">Tests</b><span class="grow"></span><button class="icon" id="gOutX" aria-label="Close test output">✕</button></div><pre id="gOutP"></pre></div>`;
+      <div class="gitsplit${st.open ? ' hasfile' : ''}"><aside class="gtree"><div class="gfind"><input id="gFilter" placeholder="Find a file" value="${esc(st.filter)}" autocomplete="off" spellcheck="false" aria-label="Find a file">
+        <input id="gSearch" placeholder="Search inside files" autocomplete="off" spellcheck="false" aria-label="Search inside files"></div><div id="gList"></div></aside>
+        <section class="gfile" id="gFile"></section></div><div class="gout" id="gOut" hidden><div class="gouth"><b id="gOutT">Output</b><span class="grow"></span><button class="icon" id="gOutX" aria-label="Close the output">✕</button></div><pre id="gOutP"></pre><div id="gOutF" hidden></div></div>`;
     if ($('gTest')) $('gTest').onclick = runTests;
     $('gOutX').onclick = () => { $('gOut').hidden = true; };
-    $('gBranch').onclick = (e) => switchBranch(e.currentTarget);
-    $('gPull').onclick = pull; $('gPush').onclick = push;
-    $('gFilter').oninput = (e) => { st.filter = e.target.value; paintTree(); };
+    if ($('gBranch')) $('gBranch').onclick = (e) => switchBranch(e.currentTarget);
+    if ($('gPull')) { $('gPull').onclick = pull; $('gPush').onclick = push; }
+    $('gFilter').oninput = (e) => { st.filter = e.target.value; st.hits = null; paintTree(); };
+    $('gSearch').onkeydown = (e) => { if (e.key === 'Enter') search(e.target.value); else if (e.key === 'Escape') { e.target.value = ''; st.hits = null; paintTree(); } };
     paintTree(); paintFile();
   }
   function paintTree() {
     const host = $('gList'); if (!host) return;
+    if (st.hits) { paintHits(); return; }
     const f = st.filter.toLowerCase();
     const paths = new Set(st.files.map((x) => x.path));
     for (const p of changed()) paths.add(p);
-    const list = [...paths].sort((a, b) => { const da = a.split('/').length, db = b.split('/').length; return a.localeCompare(b) || da - db; });
+    const list = [...paths].sort((a, b) => a.localeCompare(b));
     let html = '';
     if (f) {
       for (const p of list.filter((x) => x.toLowerCase().includes(f)).slice(0, 400)) html += fileRow(p, p, 0);
@@ -207,7 +275,7 @@ export function makeGit(ui) {
       }
     }
     host.innerHTML = html || '<p class="dim" style="padding:8px">No files match.</p>';
-    if (st.truncated) host.insertAdjacentHTML('beforeend', '<p class="dim" style="padding:8px">This repository is very large; GitHub sent only part of the file list. Use Find a file.</p>');
+    if (st.truncated) host.insertAdjacentHTML('beforeend', `<p class="dim" style="padding:8px">This repository is very large; ${esc(hostName())} sent only part of the file list. Use Find a file.</p>`);
     host.onclick = (e) => {
       const d = e.target.closest('[data-dir]'); if (d) { const k = d.dataset.dir; if (st.folded.has(k)) st.folded.delete(k); else st.folded.add(k); paintTree(); return; }
       const b = e.target.closest('[data-path]'); if (b) openFile(b.dataset.path);
@@ -225,52 +293,93 @@ export function makeGit(ui) {
   }
   async function fileText(path) {
     if (st.kind === 'm') { const r = await machineGit(st.aid, 'read', { repo: st.name, path }); st.text.set(path, r.text); return r.text; }
+    if (st.kind === 'l') return localFiles(st.id)[path] ?? '';
     const c = st.changes[path]; if (c && !c.deleted && c.content != null) return c.content;
     const f = st.files.find((x) => x.path === path); if (!f) return '';
     if (st.text.has(f.sha)) return st.text.get(f.sha);
-    if (f.size > 1.5e6) throw new Error('This file is too large to edit here.');
-    const b = await gh(`/repos/${st.owner}/${st.name}/git/blobs/${f.sha}`);
-    const raw = atob(b.content.replace(/\s/g, ''));
-    if (/[\x00-\x08\x0E-\x1F]/.test(raw.slice(0, 8000))) throw new Error('This looks like a binary file, so it cannot be edited here.');
-    const t = b64dec(b.content); st.text.set(f.sha, t); return t;
+    const t = await H().text(st, f); st.text.set(f.sha, t); return t;
   }
-  async function openFile(path) { st.open = path; document.querySelector('.gitsplit')?.classList.add('hasfile'); paintTree(); await paintFile(); }
+
+  // ---------- search inside files ----------
+  const TEXTY = /\.(py|ipynb|js|mjs|cjs|ts|tsx|jsx|json|md|txt|html?|css|scss|sh|bash|ya?ml|toml|ini|cfg|c|h|cc|cpp|hpp|java|kt|cs|go|rs|rb|php|pl|lua|jl|r|sql|swift|dart|vue|svelte|xml|csv|env|gitignore|dockerfile)$|(^|\/)(Dockerfile|Makefile|README|LICENSE)$/i;
+  async function search(q) {
+    q = (q || '').trim(); if (!q) { st.hits = null; paintTree(); return; }
+    const host = $('gList'); st.hits = { q, list: [], done: false, note: '' }; host.innerHTML = '<p class="dim" style="padding:8px">Searching…</p>';
+    const ql = q.toLowerCase();
+    try {
+      if (st.kind === 'm') { st.hits.list = (await machineGit(st.aid, 'grep', { repo: st.name, q })).hits; }
+      else {
+        const paths = [...new Set([...st.files.map((f) => f.path), ...changed()])].filter((p) => TEXTY.test(p) && !(st.changes[p] && st.changes[p].deleted));
+        const todo = paths.filter((p) => { const f = st.files.find((x) => x.path === p); return !f || !f.size || f.size < 400000; }).slice(0, 600);
+        if (paths.length > todo.length) st.hits.note = `Searched the first ${todo.length} of ${paths.length} text files.`;
+        let i = 0; let doneN = 0;
+        const worker = async () => {
+          while (i < todo.length && st.hits && st.hits.q === q) {
+            const p = todo[i++];
+            let t = ''; try { t = await fileText(p); } catch { t = ''; }
+            t.split('\n').forEach((line, n) => { if (line.toLowerCase().includes(ql) && st.hits.list.length < 400) st.hits.list.push({ path: p, line: n + 1, text: line.trim().slice(0, 300) }); });
+            doneN++; if (doneN % 25 === 0 && $('gList')) $('gList').innerHTML = `<p class="dim" style="padding:8px">Searching… ${doneN} of ${todo.length} files</p>`;
+          }
+        };
+        await Promise.all(Array.from({ length: BROWSER.has(st.kind) ? 6 : 1 }, worker));
+      }
+    } catch (err) { st.hits.note = err.message; }
+    if (!st.hits || st.hits.q !== q) return;
+    st.hits.done = true; paintHits();
+  }
+  function paintHits() {
+    const host = $('gList'); const h = st.hits;
+    const files = new Map(); for (const x of h.list) { if (!files.has(x.path)) files.set(x.path, []); files.get(x.path).push(x); }
+    const mark = (t) => { const i = t.toLowerCase().indexOf(h.q.toLowerCase()); return i < 0 ? esc(t) : `${esc(t.slice(0, i))}<mark>${esc(t.slice(i, i + h.q.length))}</mark>${esc(t.slice(i + h.q.length))}`; };
+    host.innerHTML = `<div class="ghitsh"><b>${h.list.length >= 400 ? '400+' : h.list.length} match${h.list.length === 1 ? '' : 'es'}</b> in ${files.size} file${files.size === 1 ? '' : 's'} for “${esc(h.q)}” <button class="btn sm" id="gHitsX">Clear</button>${h.note ? `<small class="dim">${esc(h.note)}</small>` : ''}</div>`
+      + [...files].map(([p, l]) => `<div class="ghitf"><b>${esc(p)}</b>${l.slice(0, 30).map((x) => `<button class="ghit" data-hp="${esc(p)}" data-hl="${x.line}"><span class="dim">${x.line}</span> ${mark(x.text)}</button>`).join('')}</div>`).join('');
+    $('gHitsX').onclick = () => { st.hits = null; $('gSearch').value = ''; paintTree(); };
+    host.onclick = (e) => { const b = e.target.closest('[data-hp]'); if (b) { st.jump = Number(b.dataset.hl); openFile(b.dataset.hp); } };
+  }
+
+  async function openFile(path) { st.open = path; document.querySelector('.gitsplit')?.classList.add('hasfile'); if (!st.hits) paintTree(); await paintFile(); }
   async function paintFile() {
     const host = $('gFile'); if (!host) return;
-    if (!st.open) { host.innerHTML = `<div class="empty"><b>${esc(st.name)}</b>${st.files.length} files on ${esc(st.branch)}. Pick a file to read or edit it.</div>`; ed = null; return; }
+    if (!st.open) { host.innerHTML = `<div class="empty"><b>${esc(st.name)}</b>${st.files.length} files${st.kind === 'l' ? '' : ` on ${esc(st.branch)}`}. Pick a file to read or edit it.</div>`; ed = null; return; }
     const path = st.open; const c = st.changes[path]; const e = ext(path);
+    const canRun = RUNNABLE.has(e);
     host.innerHTML = `<div class="gfhead"><button class="icon gback" id="gBack" aria-label="Back to files">${ICON.back}</button><b class="grow">${esc(path)}</b>
-        ${e === 'py' || e === 'ipynb' ? '<button class="btn sm" id="gNb" title="Open as a notebook and run it">Run in a notebook</button>' : ''}
+        ${canRun ? `<button class="btn sm primary" id="gRun" title="${e === 'html' || e === 'htm' || e === 'md' ? 'Show a preview' : 'Run this file (Ctrl+Enter)'}">${ICON.play}<span>${e === 'html' || e === 'htm' || e === 'md' ? 'Preview' : 'Run'}</span></button>` : ''}
+        ${e === 'py' || e === 'ipynb' ? '<button class="btn sm" id="gNb" title="Open as a notebook and run it cell by cell">Notebook</button>' : ''}
         ${c ? '<button class="btn sm" id="gRevert" title="Undo your changes to this file">Undo changes</button>' : ''}
         <button class="icon" id="gFileMore" aria-label="File options">${ICON.dots}</button></div>
-      ${c && c.conflict ? '<div class="note gconf" data-s="error">This file also changed on GitHub since you started. <button class="btn sm" id="gMine">Keep mine</button> <button class="btn sm" id="gTheirs">Take theirs</button></div>' : ''}
+      ${c && c.conflict ? `<div class="note gconf" data-s="error">This file also changed on ${esc(hostName())} since you started. <button class="btn sm" id="gMine">Keep mine</button> <button class="btn sm" id="gTheirs">Take theirs</button></div>` : ''}
       ${c && c.deleted ? '<p class="note">This file will be deleted when you push. <button class="btn sm" id="gUndel">Keep it</button></p>' : ''}
       <div class="ged"><p class="dim" style="padding:12px">Loading…</p></div>`;
     $('gBack').onclick = () => { st.open = null; document.querySelector('.gitsplit')?.classList.remove('hasfile'); paintTree(); paintFile(); };
     $('gRevert') && ($('gRevert').onclick = () => { delete st.changes[path]; saveChanges(); refreshBar(); paintTree(); paintFile(); });
     $('gUndel') && ($('gUndel').onclick = () => { delete st.changes[path]; saveChanges(); refreshBar(); paintTree(); paintFile(); });
-    $('gMine') && ($('gMine').onclick = () => { st.changes[path].base = st.changes[path].conflict; delete st.changes[path].conflict; saveChanges(); paintTree(); paintFile(); toast('Kept your version. Push to save it on GitHub.'); });
-    $('gTheirs') && ($('gTheirs').onclick = () => { delete st.changes[path]; saveChanges(); refreshBar(); paintTree(); paintFile(); toast('Took the version from GitHub.'); });
+    $('gMine') && ($('gMine').onclick = () => { st.changes[path].base = st.changes[path].conflict; delete st.changes[path].conflict; saveChanges(); paintTree(); paintFile(); toast(`Kept your version. Push to save it on ${hostName()}.`); });
+    $('gTheirs') && ($('gTheirs').onclick = () => { delete st.changes[path]; saveChanges(); refreshBar(); paintTree(); paintFile(); toast(`Took the version from ${hostName()}.`); });
+    $('gRun') && ($('gRun').onclick = () => run(path));
     $('gFileMore').onclick = (ev) => showPop(ev.currentTarget, [
+      ...(canRun && !['html', 'htm', 'md'].includes(e) ? [{ label: 'Run with arguments…', act: async () => { const a = await ask('Run with arguments', st.args || '', 'Run', 'Arguments'); if (a == null) return; st.args = a; run(path, a); } }] : []),
       { label: 'Rename or move', act: () => renameFile(path) },
-      { label: 'Delete file', danger: true, act: async () => {
-        if (st.kind === 'm') { try { await machineGit(st.aid, 'delete', { repo: st.name, path }); st.text.delete(path); Object.assign(st, await loadBranch()); st.open = null; paintRepo(); } catch (err) { toast(err.message, 6000); } return; }
-        const f = st.files.find((x) => x.path === path); if (!f) { delete st.changes[path]; } else st.changes[path] = { deleted: true, base: f.sha }; saveChanges(); refreshBar(); paintTree(); paintFile(); } }]);
+      { label: 'Delete file', danger: true, act: () => deleteFile(path) }]);
     let text;
     try { text = await fileText(path); } catch (err) { host.querySelector('.ged').innerHTML = `<p class="note" data-s="error">${esc(err.message)}</p>`; return; }
     if (st.open !== path) return;
-    $('gNb') && ($('gNb').onclick = () => openAsNotebook({ kind: st.kind, aid: st.aid, owner: st.owner, name: st.name, branch: st.branch, path }, text));
+    $('gNb') && ($('gNb').onclick = () => openAsNotebook({ kind: st.kind, aid: st.aid, local: st.id, owner: st.owner, name: st.name, branch: st.branch, path }, ed ? ed.getValue() : text));
     const mode = MODES[e];
-    if (mode && mode !== 'python' && !CodeMirror.modes[mode]) { try { await loadScript(`${CM}${mode}/${mode}.min.js`); } catch { /* plain text */ } }
+    if (mode && mode !== 'python' && !CodeMirror.modes[mode]) { try { if (mode === 'rust') await loadScript('https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/mode/simple.min.js'); if (mode === 'htmlmixed') { await loadScript(`${CM}xml/xml.min.js`); await loadScript(`${CM}javascript/javascript.min.js`); await loadScript(`${CM}css/css.min.js`); } await loadScript(`${CM}${mode}/${mode}.min.js`); } catch { /* plain text */ } }
     const box = host.querySelector('.ged'); box.innerHTML = '';
-    ed = CodeMirror(box, { value: text, mode: MIME[e] || mode || null, theme: 'pnb', lineNumbers: true, lineWrapping: false, indentUnit: e === 'py' ? 4 : 2, readOnly: !!(c && c.deleted), viewportMargin: 50, inputStyle: DEVICE === 'computer' ? 'textarea' : 'contenteditable' });
+    ed = CodeMirror(box, { value: text, mode: MIME[e] || mode || null, theme: 'pnb', lineNumbers: true, lineWrapping: false, indentUnit: e === 'py' ? 4 : 2, readOnly: !!(c && c.deleted), viewportMargin: 50, inputStyle: DEVICE === 'computer' ? 'textarea' : 'contenteditable',
+      extraKeys: { 'Ctrl-Enter': () => canRun && run(path), 'Cmd-Enter': () => canRun && run(path), 'Ctrl-F': 'findPersistent', 'Cmd-F': 'findPersistent', 'Ctrl-H': 'replace', 'Cmd-Alt-F': 'replace', 'Ctrl-G': 'jumpToLine' } });
+    if (st.jump) { const ln = st.jump - 1; st.jump = 0; setTimeout(() => { if (!ed) return; ed.setCursor({ line: ln, ch: 0 }); ed.scrollIntoView({ line: ln, ch: 0 }, 120); ed.addLineClass(ln, 'background', 'jump-line'); ed.focus(); }, 30); }
     const original = () => (st.files.find((x) => x.path === path) ? st.text.get(st.files.find((x) => x.path === path).sha) : null);
-    if (st.kind === 'm') {
+    if (st.kind === 'm' || st.kind === 'l') {
       let wt = null;
       ed.on('change', () => {
-        const v = ed.getValue(); st.text.set(path, v); clearTimeout(wt);
+        const v = ed.getValue(); clearTimeout(wt);
+        if (st.kind === 'l') { wt = setTimeout(() => { const f = localFiles(st.id); f[path] = v; saveLocal(st.id, f); }, 250); return; }
+        st.text.set(path, v);
         wt = setTimeout(async () => {
-          try { await machineGit(st.aid, 'write', { repo: st.name, path, content: v }); const r = await loadBranch(); st.mchanged = r.mchanged; st.ahead = r.ahead; refreshBar(); paintTree(); }
+          try { await machineGit(st.aid, 'write', { repo: st.name, path, content: v }); const r = await loadBranch(); st.mchanged = r.mchanged; st.ahead = r.ahead; refreshBar(); if (!st.hits) paintTree(); }
           catch (err) { toast(err.message, 6000); }
         }, 500);
       });
@@ -281,7 +390,7 @@ export function makeGit(ui) {
       const v = ed.getValue(); const f = st.files.find((x) => x.path === path);
       if (f && v === original() && !(st.changes[path] && st.changes[path].conflict)) delete st.changes[path];
       else st.changes[path] = { ...(st.changes[path] || {}), content: v, base: f ? f.sha : null, deleted: false };
-      saveChanges(); refreshBar(); clearTimeout(treeTimer); treeTimer = setTimeout(() => { const l = $('gList'); const y = l ? l.scrollTop : 0; paintTree(); if ($('gList')) $('gList').scrollTop = y; }, 400);
+      saveChanges(); refreshBar(); clearTimeout(treeTimer); treeTimer = setTimeout(() => { if (st.hits) return; const l = $('gList'); const y = l ? l.scrollTop : 0; paintTree(); if ($('gList')) $('gList').scrollTop = y; }, 400);
     });
     setTimeout(() => ed && ed.refresh(), 0);
   }
@@ -289,14 +398,51 @@ export function makeGit(ui) {
     const b = $('gPush'); if (!b) return; const n = changed().length;
     b.disabled = !n; b.querySelector('span').textContent = `Commit & push${n ? ` (${n})` : ''}`;
   }
-  async function newFile() {
-    if (st.kind === 'm') {
-      const mp = await ask('New file', 'new_file.py', 'Create', 'Path in the repository'); if (!mp) return;
-      try { await machineGit(st.aid, 'write', { repo: st.name, path: mp, content: '' }); Object.assign(st, await loadBranch()); st.text.set(mp, ''); paintRepo(); openFile(mp); } catch (err) { toast(err.message, 6000); }
+
+  // ---------- run a file ----------
+  async function run(path, argStr) {
+    if (st.kind === 'l' && ed) { const f = localFiles(st.id); f[path] = ed.getValue(); saveLocal(st.id, f); }
+    const e = ext(path); const box = $('gOut'); const pre = $('gOutP'); const fr = $('gOutF');
+    box.hidden = false; box.dataset.ok = ''; pre.textContent = ''; fr.hidden = true; pre.hidden = false;
+    const text = ed && st.open === path ? ed.getValue() : await fileText(path);
+    if (e === 'html' || e === 'htm' || e === 'md') {
+      $('gOutT').textContent = `Preview of ${path.split('/').pop()}`; pre.hidden = true; fr.hidden = false;
+      fr.innerHTML = '<iframe sandbox="allow-scripts" title="Preview"></iframe>';
+      fr.firstChild.srcdoc = e === 'md' ? `<meta charset="utf-8"><style>body{font:15px/1.6 system-ui,sans-serif;max-width:760px;margin:16px auto;padding:0 16px}pre,code{background:#eef0f3;border-radius:6px}pre{padding:10px;overflow:auto}</style>${window.DOMPurify ? DOMPurify.sanitize(marked.parse(text)) : esc(text)}` : text;
       return;
     }
-    const p = await ask('New file', st.open && st.open.includes('/') ? `${st.open.slice(0, st.open.lastIndexOf('/') + 1)}new_file.py` : 'new_file.py', 'Create', 'Path in the repository'); if (!p) return;
-    const path = p.replace(/^\/+/, '');
+    const args = (argStr || '').match(/"[^"]*"|'[^']*'|\S+/g)?.map((a) => a.replace(/^["']|["']$/g, '')) || [];
+    $('gOutT').textContent = `Running ${path.split('/').pop()}…`;
+    const btn = $('gRun'); if (btn) btn.disabled = true;
+    const out = (o) => { pre.textContent += o.text || ''; if (o.kind === 'error' && o.text && !o.text.endsWith('\n')) pre.textContent += '\n'; pre.scrollTop = pre.scrollHeight; };
+    let files = null;
+    if (st.kind !== 'm' && e === 'py') { // Python in this browser: the project's Python and data files go with it, so imports work
+      files = {};
+      const want = [...new Set([...st.files.map((f) => f.path), ...changed()])].filter((p) => /\.(py|txt|csv|json|tsv|md|ya?ml|toml|ini|cfg)$/i.test(p) && !(st.changes[p] && st.changes[p].deleted)).slice(0, 150);
+      await Promise.all(want.map(async (p) => { try { files[p] = p === path ? text : await fileText(p); } catch { /* skip files that cannot be read */ } }));
+    }
+    const t0 = performance.now();
+    let r;
+    try { r = await runFile({ path, text, ext: e, args, files, machine: st.kind === 'm' ? { aid: st.aid, repo: st.name } : null, out }); }
+    catch (err) { out({ kind: 'error', text: err.message }); r = { ok: false }; }
+    const ms = performance.now() - t0;
+    $('gOutT').textContent = `${path.split('/').pop()}: ${r.ok ? 'finished' : 'failed'} in ${ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`}${r.where ? ` ${r.where}` : ''}`;
+    box.dataset.ok = r.ok ? '1' : '0';
+    if ($('gRun')) $('gRun').disabled = false;
+  }
+
+  // ---------- files ----------
+  async function newFile() {
+    const p0 = await ask('New file', st.open && st.open.includes('/') ? `${st.open.slice(0, st.open.lastIndexOf('/') + 1)}new_file.py` : 'new_file.py', 'Create', 'Path'); if (!p0) return;
+    const path = p0.replace(/^\/+/, '');
+    if (st.kind === 'm') {
+      try { await machineGit(st.aid, 'write', { repo: st.name, path, content: '' }); Object.assign(st, await loadBranch()); st.text.set(path, ''); paintRepo(); openFile(path); } catch (err) { toast(err.message, 6000); }
+      return;
+    }
+    if (st.kind === 'l') {
+      const f = localFiles(st.id); if (path in f) { toast('A file with that name exists.'); return; }
+      f[path] = ''; saveLocal(st.id, f); Object.assign(st, await loadBranch()); paintRepo(); openFile(path); return;
+    }
     if (st.files.some((x) => x.path === path) || st.changes[path]) { toast('A file with that name exists.'); return; }
     st.changes[path] = { content: '', base: null }; saveChanges(); refreshBar(); openFile(path);
   }
@@ -306,16 +452,39 @@ export function makeGit(ui) {
       try { const t = await fileText(path); await machineGit(st.aid, 'write', { repo: st.name, path: to, content: t }); await machineGit(st.aid, 'delete', { repo: st.name, path }); st.text.delete(path); Object.assign(st, await loadBranch()); st.open = to; paintRepo(); } catch (err) { toast(err.message, 6000); }
       return;
     }
+    if (st.kind === 'l') { const f = localFiles(st.id); f[to] = f[path]; delete f[path]; saveLocal(st.id, f); Object.assign(st, await loadBranch()); st.open = to; paintRepo(); return; }
     const text = await fileText(path); const f = st.files.find((x) => x.path === path);
     st.changes[to] = { content: text, base: null };
     if (f) st.changes[path] = { deleted: true, base: f.sha }; else delete st.changes[path];
     saveChanges(); refreshBar(); openFile(to);
   }
+  async function deleteFile(path) {
+    if (st.kind === 'm') { try { await machineGit(st.aid, 'delete', { repo: st.name, path }); st.text.delete(path); Object.assign(st, await loadBranch()); st.open = null; paintRepo(); } catch (err) { toast(err.message, 6000); } return; }
+    if (st.kind === 'l') {
+      if (!(await confirmDlg(`Delete ${path}?`, 'It is removed from this project in this browser.', 'Delete'))) return;
+      const f = localFiles(st.id); delete f[path]; saveLocal(st.id, f); Object.assign(st, await loadBranch()); st.open = null; paintRepo(); return;
+    }
+    const f = st.files.find((x) => x.path === path); if (!f) { delete st.changes[path]; } else st.changes[path] = { deleted: true, base: f.sha }; saveChanges(); refreshBar(); paintTree(); paintFile();
+  }
+  async function renameLocal() {
+    const n = await ask('Rename project', st.name, 'Rename'); if (!n) return;
+    const l = localList(); const p = l.find((x) => x.id === st.id); p.name = n; store.set('pnb.local', l); st.name = n; setTop({ title: n, back: 'Repos' });
+  }
+  async function deleteLocal() {
+    if (!(await confirmDlg(`Delete ${st.name}?`, 'All its files are removed from this browser. Download them first if you want to keep them.', 'Delete'))) return;
+    store.set('pnb.local', localList().filter((x) => x.id !== st.id)); localStorage.removeItem(`pnb.local.${st.id}`); st = null; go('repos');
+  }
+  function downloadLocal() {
+    const f = localFiles(st.id);
+    window.pnbSaveFile(`${st.name.replace(/[^\w\- ]+/g, '').trim() || 'project'}.txt`, Object.entries(f).map(([p, t]) => `===== ${p} =====\n${t}`).join('\n\n'));
+  }
   async function discardAll() {
     if (!changed().length) { toast('There are no changes to throw away.'); return; }
-    if (!(await confirmDlg('Throw away your changes?', `${changed().length} changed files go back to the version on GitHub.`, 'Throw away'))) return;
+    if (!(await confirmDlg('Throw away your changes?', `${changed().length} changed files go back to the version on ${hostName()}.`, 'Throw away'))) return;
     st.changes = {}; saveChanges(); paintRepo();
   }
+
+  // ---------- branches ----------
   async function switchBranch(anchor) {
     if (st.kind === 'm') {
       let r; try { r = await machineGit(st.aid, 'branches', { repo: st.name }); } catch (err) { toast(err.message, 5000); return; }
@@ -323,18 +492,19 @@ export function makeGit(ui) {
       return;
     }
     let list;
-    try { list = await gh(`/repos/${st.owner}/${st.name}/branches?per_page=100`); } catch (err) { toast(err.message, 5000); return; }
-    showPop(anchor, [...list.map((b) => ({ label: b.name, on: b.name === st.branch, act: () => go(`repo/${st.owner}/${st.name}@${b.name}`) })), { sep: true }, { label: 'New branch from here', act: newBranch }]);
+    try { list = await H().branches(st); } catch (err) { toast(err.message, 5000); return; }
+    showPop(anchor, [...list.map((b) => ({ label: b, on: b === st.branch, act: () => go(routeOf(st.kind, st.owner, st.name, b)) })), { sep: true }, { label: 'New branch from here', act: newBranch }]);
   }
   async function newBranch() {
-    const name = await ask('New branch', `${prefs.ghUser || 'my'}-changes`, 'Create', 'Branch name'); if (!name) return;
+    const name = await ask('New branch', `${prefs.ghUser || prefs.glUser || prefs.bbUser || 'my'}-changes`, 'Create', 'Branch name'); if (!name) return;
     if (st.kind === 'm') { try { await machineGit(st.aid, 'checkout', { repo: st.name, branch: name, new: true }); Object.assign(st, await loadBranch()); paintRepo(); toast(`On new branch ${name}. Your changes came with you.`); } catch (err) { toast(err.message, 6000); } return; }
     try {
-      await gh(`/repos/${st.owner}/${st.name}/git/refs`, { method: 'POST', body: JSON.stringify({ ref: `refs/heads/${name}`, sha: st.head }) });
-      const carry = st.changes; const { owner, name: repo } = st; st.branch = name; store.set(keyOf(), carry);
-      toast(`Branch ${name} made. Your changes moved with you.`); st = null; go(`repo/${owner}/${repo}@${name}`);
+      await H().newBranch(st, name);
+      const carry = st.changes; const { kind, owner, name: repo } = st; st.branch = name; store.set(keyOf(), carry);
+      toast(`Branch ${name} made. Your changes moved with you.`); st = null; go(routeOf(kind, owner, repo, name));
     } catch (err) { toast(err.message, 5000); }
   }
+
   // ---------- pull and push ----------
   async function pull(quiet) {
     const b = $('gPull'); if (b) { b.disabled = true; b.querySelector('span').textContent = 'Pulling…'; }
@@ -347,23 +517,26 @@ export function makeGit(ui) {
       const old = st.head; const nx = await loadBranch();
       if (nx.head === old) { if (quiet !== true) toast('Already up to date.'); return 0; }
       const shaOf = new Map(nx.files.map((x) => [x.path, x.sha]));
+      const moved = H().changed ? await H().changed(st, old, nx.head).catch(() => null) : null;
       let clash = 0;
       for (const [p, c] of Object.entries(st.changes)) {
         const now = shaOf.get(p) || null;
-        if ((c.base || null) !== now) { c.conflict = now || 'gone'; clash++; }
+        if (moved) { // the host names files by commit: only files changed upstream can clash
+          if (moved.has(p)) { c.conflict = now || 'gone'; clash++; } else if (c.base) c.base = now;
+        } else if ((c.base || null) !== now) { c.conflict = now || 'gone'; clash++; }
       }
-      const cmp = await gh(`/repos/${st.owner}/${st.name}/compare/${old}...${nx.head}`).catch(() => null);
+      const n = await H().count(st, old, nx.head);
       Object.assign(st, nx); saveChanges();
       if (st.open && !st.changes[st.open] && !shaOf.has(st.open)) st.open = null;
       paintRepo();
-      toast(`Pulled ${cmp ? `${cmp.ahead_by} new commit${cmp.ahead_by === 1 ? '' : 's'}` : 'the latest'}${clash ? `. ${clash} of your changed files also changed on GitHub: choose which version to keep.` : '.'}`, clash ? 8000 : 4000);
+      toast(`Pulled ${n != null ? `${n} new commit${n === 1 ? '' : 's'}` : 'the latest'}${clash ? `. ${clash} of your changed files also changed on ${hostName()}: choose which version to keep.` : '.'}`, clash ? 8000 : 4000);
       return clash;
     } catch (err) { toast(err.message, 6000); return -1; }
     finally { const b2 = $('gPull'); if (b2) { b2.disabled = false; b2.querySelector('span').textContent = 'Pull'; } }
   }
   async function push() {
     const files = changed(); if (!files.length) return;
-    if (st.kind !== 'm' && files.some((p) => st.changes[p] && st.changes[p].conflict)) { toast('Some files changed on GitHub too. Choose Keep mine or Take theirs on each first.', 6000); return; }
+    if (st.kind !== 'm' && files.some((p) => st.changes[p] && st.changes[p].conflict)) { toast(`Some files changed on ${hostName()} too. Choose Keep mine or Take theirs on each first.`, 6000); return; }
     const def = files.length === 1 ? `Update ${files[0].split('/').pop()}` : `Update ${files.length} files`;
     const msg = await ask('Commit and push', def, 'Commit & push', 'Message'); if (!msg) return;
     const b = $('gPush'); b.disabled = true; b.querySelector('span').textContent = 'Pushing…';
@@ -372,24 +545,11 @@ export function makeGit(ui) {
       catch (err) { toast(err.message, 8000); Object.assign(st, await loadBranch().catch(() => ({}))); paintRepo(); }
       return;
     }
-    const R = `/repos/${st.owner}/${st.name}`;
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
-        const tree = [];
-        for (const p of files) {
-          const c = st.changes[p];
-          if (c.deleted) { if (c.base) tree.push({ path: p, mode: '100644', type: 'blob', sha: null }); continue; }
-          const blob = await gh(`${R}/git/blobs`, { method: 'POST', body: JSON.stringify({ content: c.content, encoding: 'utf-8' }) });
-          tree.push({ path: p, mode: '100644', type: 'blob', sha: blob.sha });
-        }
-        const t = await gh(`${R}/git/trees`, { method: 'POST', body: JSON.stringify({ base_tree: st.treeSha, tree }) });
-        const cm = await gh(`${R}/git/commits`, { method: 'POST', body: JSON.stringify({ message: msg, tree: t.sha, parents: [st.head] }) });
-        try {
-          await gh(`${R}/git/refs/heads/${encodeURIComponent(st.branch)}`, { method: 'PATCH', body: JSON.stringify({ sha: cm.sha }) });
-        } catch (err) {
-          if (err.status === 422 && attempt === 0) { // someone pushed first: pull, then try again if nothing clashes
-            const clash = await pull(true); if (clash) return; continue;
-          }
+        try { await H().commit(st, Object.fromEntries(files.map((p) => [p, st.changes[p]])), msg); }
+        catch (err) {
+          if (err.status === 422 && attempt === 0) { const clash = await pull(true); if (clash) return; continue; } // someone pushed first: pull, then try again
           throw err;
         }
         st.changes = {}; saveChanges();
@@ -399,7 +559,43 @@ export function makeGit(ui) {
       }
     } catch (err) { toast(err.message, 6000); refreshBar(); const b2 = $('gPush'); if (b2) b2.querySelector('span').textContent = `Commit & push (${changed().length})`; }
   }
-  // ---------- pull requests, merges, tests, history ----------
+
+  // ---------- AI rules (nxHuman by Prajjwal Datir) ----------
+  async function addRules() {
+    const ms = machines().filter((m) => m.online !== false);
+    if (st.kind === 'm') {
+      toast(`Running nxHuman on ${st.owner}…`, 3000);
+      try { await machineGit(st.aid, 'nxhuman', { repo: st.name }); Object.assign(st, await loadBranch()); st.open = '.rules'; paintRepo(); toast('Added .rules and .nxlogs. AI tools (and pocnote’s AI) now follow these rules here. Commit & push to share them.', 7000); }
+      catch (err) { toast(err.message, 8000); }
+      return;
+    }
+    if (!ms.length) { toast('nxHuman runs with Node.js on one of your machines. Add a machine under Where code runs, then try again.', 7000); return; }
+    const m = ms.find((x) => (x.langs || []).includes('node')) || ms[0];
+    toast(`Running nxHuman on ${m.host}…`, 3000);
+    try {
+      const r = await machineGit(m.aid, 'nxhuman', {});
+      for (const [p, t] of Object.entries(r.files)) {
+        if (st.files.some((x) => x.path === p) && p === '.rules' && !(await confirmDlg('Replace .rules?', 'This repository already has a .rules file. Replace it with the one from nxHuman?', 'Replace'))) continue;
+        const f = st.files.find((x) => x.path === p); st.changes[p] = { content: t, base: f ? f.sha : null, deleted: false };
+      }
+      saveChanges(); st.open = '.rules'; paintRepo(); toast('Added .rules and .nxlogs as changes. Commit & push to share them.', 6000);
+    } catch (err) { toast(err.message, 8000); }
+  }
+  // The project's AI rules, for pocnote's own AI: .rules (nxHuman), AGENTS.md, CLAUDE.md or .cursorrules.
+  async function rulesFor(link) {
+    const names = ['.rules', 'AGENTS.md', 'CLAUDE.md', '.cursorrules'];
+    try {
+      if (link.local) { const f = localFiles(link.local); const n = names.find((x) => f[x]); return n ? { name: n, text: f[n] } : null; }
+      if (link.aid) { for (const n of names) { try { const r = await machineGit(link.aid, 'read', { repo: link.name, path: n }); if (r.text) return { name: n, text: r.text }; } catch { /* not there */ } } return null; }
+      if (st && st.owner === link.owner && st.name === link.name && BROWSER.has(st.kind)) {
+        for (const n of names) { if (st.files.some((x) => x.path === n) || (st.changes[n] && !st.changes[n].deleted)) return { name: n, text: await fileText(n) }; }
+      }
+    } catch { /* no rules */ }
+    return null;
+  }
+
+  // ---------- pull requests and merges (GitHub), tests and history (machines) ----------
+  const gh = (path, opts) => hostOf('gh').call(path, opts);
   async function showPulls() {
     let list;
     try { list = await gh(`/repos/${st.owner}/${st.name}/pulls?state=open&per_page=50`); } catch (err) { toast(err.message, 6000); return; }
@@ -428,9 +624,8 @@ export function makeGit(ui) {
   async function mergeInto() {
     if (changed().length) { toast('Commit and push your changes before merging.', 5000); return; }
     let names;
-    try {
-      names = st.kind === 'm' ? (await machineGit(st.aid, 'branches', { repo: st.name })).branches : (await gh(`/repos/${st.owner}/${st.name}/branches?per_page=100`)).map((b) => b.name);
-    } catch (err) { toast(err.message, 6000); return; }
+    try { names = st.kind === 'm' ? (await machineGit(st.aid, 'branches', { repo: st.name })).branches : await H().branches(st); }
+    catch (err) { toast(err.message, 6000); return; }
     names = names.filter((n) => n !== st.branch && n !== `origin/${st.branch}`);
     if (!names.length) { toast('There is no other branch to merge.'); return; }
     showPop($('gBranch'), names.map((n) => ({ label: `Merge ${n} into ${st.branch}`, act: async () => {
@@ -442,16 +637,12 @@ export function makeGit(ui) {
     } })));
   }
   async function fetchMerge(head) {
-    const r = await fetch(`${API}/repos/${st.owner}/${st.name}/merges`, { method: 'POST', headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${prefs.ghToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ base: st.branch, head, commit_message: `Merge ${head} into ${st.branch}` }) });
-    if (r.status === 204) return 'nothing';
-    if (r.status === 409) throw new Error(`${head} and ${st.branch} change the same lines. Merge them on a machine (Repos > On your machines) or on GitHub.`);
-    if (!r.ok) throw new Error(`GitHub answered ${r.status} to the merge.`);
-    return 'merged';
+    try { const r = await gh(`/repos/${st.owner}/${st.name}/merges`, { method: 'POST', body: JSON.stringify({ base: st.branch, head, commit_message: `Merge ${head} into ${st.branch}` }) }); return r === null ? 'nothing' : 'merged'; }
+    catch (err) { if (err.status === 409) throw new Error(`${head} and ${st.branch} change the same lines. Merge them on a machine (Repos > On your machines) or on GitHub.`); throw err; }
   }
   function runTests() {
     if (st.kind !== 'm') return;
-    const box = $('gOut'); box.hidden = false; $('gOutT').textContent = `Tests on ${st.owner}: running…`; const pre = $('gOutP'); pre.textContent = '';
+    const box = $('gOut'); box.hidden = false; $('gOutF').hidden = true; $('gOutP').hidden = false; $('gOutT').textContent = `Tests on ${st.owner}: running…`; const pre = $('gOutP'); pre.textContent = '';
     const b = $('gTest'); if (b) { b.disabled = true; b.textContent = 'Running…'; }
     machineTests(st.aid, st.name, (o) => { pre.textContent += o.text || ''; pre.scrollTop = pre.scrollHeight; }).then((ok) => {
       $('gOutT').textContent = `Tests on ${st.owner}: ${ok ? 'passed' : 'failed'}`; box.dataset.ok = ok ? '1' : '0';
@@ -465,15 +656,21 @@ export function makeGit(ui) {
     } catch (err) { toast(err.message, 6000); }
   }
 
-  // a notebook opened from a repo saves back into that repo's changes
+  // a notebook opened from a project or repo saves back into it
   async function saveFromNotebook(link, content) {
     if (link.aid) { await machineGit(link.aid, 'write', { repo: link.name, path: link.path, content }); if (st && st.kind === 'm' && st.aid === link.aid) st.text.delete(link.path); return; }
-    const key = `pnb.git.${link.owner}/${link.name}@${link.branch}`;
+    if (link.local) { const f = localFiles(link.local); f[link.path] = content; saveLocal(link.local, f); return; }
+    const kind = link.kind && BROWSER.has(link.kind) ? link.kind : 'gh';
+    const key = `pnb.git.${kind === 'gh' ? '' : `${kind}:`}${link.owner}/${link.name}@${link.branch}`;
     const ch = store.get(key, {});
     let base = (ch[link.path] && ch[link.path].base) || null;
-    if (!base) { try { const f = await gh(`/repos/${link.owner}/${link.name}/contents/${encodeURIComponent(link.path).replace(/%2F/g, '/')}?ref=${encodeURIComponent(link.branch)}`); base = f.sha; } catch { base = null; } }
+    if (!base) {
+      if (st && st.kind === kind && st.owner === link.owner && st.name === link.name && st.branch === link.branch) base = (st.files.find((x) => x.path === link.path) || {}).sha || null;
+      else if (kind === 'gh') { try { const f = await gh(`/repos/${link.owner}/${link.name}/contents/${encodeURIComponent(link.path).replace(/%2F/g, '/')}?ref=${encodeURIComponent(link.branch)}`); base = f.sha; } catch { base = null; } }
+    }
     ch[link.path] = { ...(ch[link.path] || {}), content, base, deleted: false }; store.set(key, ch);
-    if (st && st.owner === link.owner && st.name === link.name && st.branch === link.branch) st.changes = ch;
+    if (st && st.kind === kind && st.owner === link.owner && st.name === link.name && st.branch === link.branch) st.changes = ch;
   }
-  return { renderRepos, renderRepo, saveFromNotebook, connected: () => !!prefs.ghToken, refreshMachines: () => { if ($('mRepos')) paintMachineRepos(); } };
+  const linkRoute = (link) => (link.aid ? `mrepo/${link.aid}/${link.name}` : link.local ? `local/${link.local}` : routeOf(link.kind && BROWSER.has(link.kind) ? link.kind : 'gh', link.owner, link.name, link.branch));
+  return { renderRepos, renderRepo, saveFromNotebook, rulesFor, linkRoute, newLocal, connected: () => !!prefs.ghToken, refreshMachines: () => { if ($('mRepos')) paintMachineRepos(); } };
 }

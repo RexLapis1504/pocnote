@@ -2,7 +2,7 @@
 // Power level throws sparks (and can shake the editor) while you type, with a combo counter.
 // All drawings are pocnote's own. Off by default; motion stops if the device asks for reduced motion.
 
-const SPRITES = {
+export const SPRITES = {
   corgi: `<svg viewBox="0 0 64 40" width="56" height="35" aria-hidden="true">
     <ellipse cx="30" cy="22" rx="20" ry="9" fill="#e8963a"/><ellipse cx="33" cy="25" rx="11" ry="5.5" fill="#fff3e2"/>
     <circle cx="51" cy="15" r="8" fill="#e8963a"/><path d="M46 9l1-9 5 7zM53 8l4-8 2 9z" fill="#e8963a"/><path d="M47 8l1-5 3 4zM54 7l2.5-4 1 5z" fill="#ffd6b0"/>

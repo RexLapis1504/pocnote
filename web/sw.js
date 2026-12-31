@@ -1,6 +1,6 @@
 // Offline support: app files network-first, CDN files (CodeMirror, Pyodide, fonts) cache-first.
-const CACHE = 'pnb-v12';
-const SHELL = ['./', 'index.html', 'app.html', 'app.js', 'suggest.js', 'pyworker.js', 'ai.js', 'git.js', 'fun.js', 'shell.js', 'manifest.webmanifest', 'icon.svg'];
+const CACHE = 'pnb-v13';
+const SHELL = ['./', 'index.html', 'app.html', 'app.js', 'suggest.js', 'pyworker.js', 'ai.js', 'git.js', 'fun.js', 'shell.js', 'hosts.js', 'live.js', 'learn.js', 'learn-content.js', 'manifest.webmanifest', 'icon.svg'];
 const CDN = /^https:\/\/(cdn\.jsdelivr\.net\/pyodide|cdnjs\.cloudflare\.com|fonts\.(googleapis|gstatic)\.com)\//;
 
 self.addEventListener('install', (e) => {

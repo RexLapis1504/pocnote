@@ -208,6 +208,77 @@ def __pnb_debug_stop():
 `;
 
 // Refactoring across a notebook's code cells: rename a name everywhere, and gather imports at the top.
+// Running a file of a project: the project's files are written to /proj so imports and data files work.
+const RUNFILE = `
+import json as _fj, os as _fos, sys as _fsys, shutil as _fsh, runpy as _frp, traceback as _ftb
+def __pnb_runfile(files_json, main, args_json):
+    root = '/proj'
+    for k in [k for k, m in list(_fsys.modules.items()) if getattr(m, '__file__', None) and str(m.__file__).startswith(root + '/')]:
+        del _fsys.modules[k]
+    _fsh.rmtree(root, ignore_errors=True)
+    for p, t in _fj.loads(files_json).items():
+        f = _fos.path.join(root, p); _fos.makedirs(_fos.path.dirname(f), exist_ok=True)
+        with open(f, 'w', encoding='utf-8') as h: h.write(t)
+    path = _fos.path.join(root, main); d = _fos.path.dirname(path)
+    old = (_fos.getcwd(), list(_fsys.path), list(_fsys.argv))
+    _fos.chdir(d); _fsys.path[:0] = [d, root]; _fsys.argv = [main] + list(_fj.loads(args_json))
+    try:
+        _frp.run_path(path, run_name='__main__')
+        return ''
+    except SystemExit as e:
+        return '' if e.code in (None, 0) else 'The program stopped with exit code %s.' % e.code
+    except BaseException:
+        et, ev, tb = _fsys.exc_info()
+        lines = [l for l in _ftb.format_exception(et, ev, tb) if '<frozen runpy>' not in l and 'runpy.py' not in l and '__pnb_runfile' not in l]
+        return ''.join(lines).replace(root + '/', '').rstrip()
+    finally:
+        _fos.chdir(old[0]); _fsys.path[:] = old[1]; _fsys.argv = old[2]
+`;
+
+// Learn: run a learner's code in a fresh namespace, stop it if it loops forever, then run the lesson's check.
+const LESSON = `
+import contextlib as _lc, io as _lio, json as _lj, sys as _ls, traceback as _lt
+class _TooLong(Exception):
+    pass
+def __pnb_lesson(code, check, world, spec_json):
+    g = {'__name__': '__main__'}
+    out = _lio.StringIO(); res = {'ok': False, 'out': '', 'err': '', 'msg': ''}
+    n = [0]
+    def local(f, e, a):
+        if e == 'line':
+            n[0] += 1
+            if n[0] > 3000000: raise _TooLong('Your code ran for too long. Is there a loop that never ends?')
+        return local
+    tr = lambda f, e, a: local if f.f_code.co_filename == '<lesson>' else None
+    try:
+        with _lc.redirect_stdout(out):
+            if world:
+                exec(world, g); g['__world_setup'](_lj.loads(spec_json))
+            _ls.settrace(tr)
+            try: exec(compile(code, '<lesson>', 'exec'), g)
+            finally: _ls.settrace(None)
+    except BaseException as e:
+        res['out'] = out.getvalue()
+        if type(e).__name__ in ('_Stop', '_TooLong'): res['err'] = str(e)
+        else:
+            tb = e.__traceback__
+            while tb is not None and tb.tb_frame.f_code.co_filename != '<lesson>': tb = tb.tb_next
+            res['err'] = ''.join(_lt.format_exception(type(e), e, tb)).rstrip()
+        if world and '__world_json' in g: res['world'] = g['__world_json']()
+        return _lj.dumps(res)
+    res['out'] = out.getvalue(); g['__out__'] = res['out']; g['__code__'] = code
+    _ls.settrace(tr)
+    try:
+        with _lc.redirect_stdout(_lio.StringIO()): exec(check, g)
+        res['ok'] = True
+    except AssertionError as e: res['msg'] = str(e) or 'Not quite yet.'
+    except _TooLong as e: res['msg'] = str(e)
+    except Exception as e: res['msg'] = 'Not quite: %s: %s' % (type(e).__name__, e)
+    finally: _ls.settrace(None)
+    if world: res['world'] = g['__world_json']()
+    return _lj.dumps(res)
+`;
+
 const REFACTOR = `
 import ast as _ra, io as _rio, json as _rjs, keyword as _rkw, tokenize as _rtk
 def __pnb_rename(sources_json, old, new):
@@ -291,7 +362,7 @@ async function init() {
     py.runPython(COMPLETER);
     py.runPython(MOVER);
     py.runPython(DEBUG);
-    py.runPython(REFACTOR);
+    py.runPython(REFACTOR); py.runPython(RUNFILE); py.runPython(LESSON);
     py.setStdout({ batched: (text) => current && post({ type: 'stream', id: current, name: 'stdout', text: text + '\n' }) });
     py.setStderr({ batched: (text) => current && post({ type: 'stream', id: current, name: 'stderr', text: text + '\n' }) });
     post({ type: 'ready', version: py.version, python: py.runPython('import sys; sys.version.split()[0]') });
@@ -368,10 +439,37 @@ self.onmessage = (e) => {
     post({ type: 'reply', id: msg.id, res });
     return;
   }
+  if (msg.type === 'lesson') {
+    (async () => {
+      let res;
+      try {
+        await py.loadPackagesFromImports(`${msg.code}\n${msg.check}`);
+        res = JSON.parse(py.globals.get('__pnb_lesson')(msg.code, msg.check, msg.world || '', JSON.stringify(msg.spec || {})));
+      } catch (err) { res = { ok: false, err: String(err && err.message || err), out: '', msg: '' }; }
+      post({ type: 'reply', id: msg.id, res });
+    })();
+    return;
+  }
   if (msg.type === 'mapres') { const f = mapWaits.get(msg.id); if (f) { mapWaits.delete(msg.id); f(msg.res); } return; }
   if (msg.type === 'import') {
     if (!py) { post({ type: 'reply', id: msg.id, res: { ok: [], failed: Object.keys(msg.vals || {}) } }); return; }
     importVars(msg.vals, msg.defs, msg.check).then((res) => post({ type: 'reply', id: msg.id, res }));
+    return;
+  }
+  if (msg.type === 'runfile') {
+    if (!py) { post({ type: 'error', id: msg.id, text: 'Python is still loading. Try again in a moment.' }); post({ type: 'done', id: msg.id, ok: false, ms: 0 }); return; }
+    (async () => {
+      current = msg.id; const t0 = performance.now();
+      try {
+        await py.loadPackagesFromImports(Object.entries(msg.files || {}).filter(([p]) => p.endsWith('.py')).map(([, t]) => t).join('\n'), {
+          messageCallback: (m) => post({ type: 'note', id: msg.id, text: m }), errorCallback: (m) => post({ type: 'note', id: msg.id, text: m }) });
+        const err = py.globals.get('__pnb_runfile')(JSON.stringify(msg.files || {}), msg.main, JSON.stringify(msg.args || []));
+        const figs = py.globals.get('__pnb_figures')().toJs(); figs.forEach((b64) => post({ type: 'image', id: msg.id, png: b64 }));
+        if (err) post({ type: 'error', id: msg.id, text: err });
+        post({ type: 'done', id: msg.id, ok: !err, ms: performance.now() - t0 });
+      } catch (e) { post({ type: 'error', id: msg.id, text: String(e && e.message || e) }); post({ type: 'done', id: msg.id, ok: false, ms: performance.now() - t0 }); }
+      finally { current = null; }
+    })();
     return;
   }
   if (msg.type === 'run') {

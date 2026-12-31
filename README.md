@@ -77,6 +77,11 @@ python3 tests/auto_test.py && python3 tests/cluster_test.py && python3 tests/git
 # so serve web/ with them: python3 tests/iso_server.py &
 python3 tests/ide_test.py http://127.0.0.1:8091/app.html
 python3 tests/shell_test.py http://127.0.0.1:8091/app.html   # the app inside the phone and desktop shells
+
+# scripts, languages, search, GitLab and Bitbucket, live co-editing, Learn
+python3 tests/fake_hosts.py 8103 &
+python3 tests/ide2_test.py http://127.0.0.1:8091/app.html
+python3 tests/learn_content_test.py                          # every lesson's answer passes, no starter does
 ```
 
 ## Privacy

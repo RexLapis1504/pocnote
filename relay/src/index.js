@@ -58,8 +58,8 @@ export default {
       if (request.headers.get('Upgrade') !== 'websocket') return new Response('pocnote relay. Expected a WebSocket.', { status: 426 });
       const role = url.searchParams.get('role');
       const code = (url.searchParams.get('code') || '').toUpperCase();
-      if (!CODE_RE.test(code) || (role !== 'agent' && role !== 'app')) return new Response('Bad pairing code.', { status: 400 });
-      if (role === 'app' && !allowedOrigin(origin, env)) return new Response('Not allowed from this site.', { status: 403 });
+      if (!CODE_RE.test(code) || (role !== 'agent' && role !== 'app' && role !== 'peer')) return new Response('Bad pairing code.', { status: 400 });
+      if ((role === 'app' || role === 'peer') && !allowedOrigin(origin, env)) return new Response('Not allowed from this site.', { status: 403 });
       const id = env.ROOMS.idFromName(code);
       return env.ROOMS.get(id).fetch(request);
     }
@@ -87,6 +87,8 @@ export default {
 
 // One room per workspace code: any number of machines ("agents") that share the workspace key,
 // and up to 8 of the user's apps. Each machine has its own id, so apps can pick where code runs.
+// A live session uses its own code: up to 16 "peers" (people editing one notebook together) who
+// share the session key. Their edits pass between them; the relay keeps none of them.
 const AID_RE = /^[a-z0-9]{4,16}$/;
 export class Room {
   constructor(state) { this.state = state; }
@@ -115,6 +117,19 @@ export class Room {
       this.state.acceptWebSocket(server, ['agent', `agent:${aid}`]);
       server.serializeAttachment({ role: 'agent', aid });
       for (const app of this.sockets('app')) this.send(app, { t: 'agent', on: true, aid });
+    } else if (role === 'peer') {
+      const key = url.searchParams.get('key') || '';
+      if (key.length < 20) return new Response('Missing key.', { status: 400 });
+      const saved = await this.state.storage.get('key');
+      if (saved && saved !== key) return new Response('This live session has a different key.', { status: 409 });
+      if (!saved) await this.state.storage.put('key', key);
+      if (this.sockets('peer').length >= 16) return new Response('This live session is full (16 people).', { status: 429 });
+      const pid = crypto.randomUUID().slice(0, 8);
+      const peers = this.sockets('peer').map((s) => (s.deserializeAttachment() || {}).id).filter(Boolean);
+      this.state.acceptWebSocket(server, ['peer', `peer:${pid}`]);
+      server.serializeAttachment({ role: 'peer', id: pid });
+      queueMicrotask(() => this.send(server, { t: 'welcome', you: pid, peers }));
+      for (const p of this.sockets('peer')) if (p !== server) this.send(p, { t: 'peer', on: true, id: pid });
     } else {
       if (this.sockets('app').length >= 8) return new Response('Too many devices on this code.', { status: 429 });
       const appId = crypto.randomUUID().slice(0, 8);
@@ -134,7 +149,12 @@ export class Room {
     const me = ws.deserializeAttachment() || {};
     if (message === 'ping') { this.send(ws, 'pong'); return; }
     let m; try { m = JSON.parse(message); } catch { return; }
-    if (me.role === 'app') {
+    if (me.role === 'peer') {
+      m.from = me.id;
+      const to = m.to; delete m.to;
+      const targets = to ? this.state.getWebSockets(`peer:${String(to)}`) : this.sockets('peer').filter((s) => s !== ws);
+      for (const t of targets) this.send(t, m);
+    } else if (me.role === 'app') {
       m.from = me.id;
       const to = m.to; delete m.to;
       let targets;
@@ -156,6 +176,7 @@ export class Room {
     if (me.role === 'agent') {
       if (!this.state.getWebSockets(`agent:${me.aid}`).some((s) => s !== ws)) for (const app of this.sockets('app')) this.send(app, { t: 'agent', on: false, aid: me.aid });
     } else if (me.role === 'app') for (const a of this.sockets('agent')) this.send(a, { t: 'app', on: false, from: me.id });
+    else if (me.role === 'peer') for (const p of this.sockets('peer')) if (p !== ws) this.send(p, { t: 'peer', on: false, id: me.id });
   }
 
   async webSocketError(ws) { await this.webSocketClose(ws); }

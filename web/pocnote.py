@@ -184,6 +184,24 @@ def _mask(data, mask):
 
 
 # ---------- the Python that runs your cells (a separate process) ----------
+LANGS_SRC = r'''
+_LANGS = {
+    "bash": (".sh", [["bash", "{f}"]]), "sh": (".sh", [["sh", "{f}"]]), "zsh": (".sh", [["zsh", "{f}"]]),
+    "node": (".js", [["node", "{f}"]]), "js": (".js", [["node", "{f}"]]), "javascript": (".js", [["node", "{f}"]]),
+    "ts": (".ts", [["node", "--experimental-strip-types", "--no-warnings", "{f}"]]), "typescript": (".ts", [["node", "--experimental-strip-types", "--no-warnings", "{f}"]]),
+    "ruby": (".rb", [["ruby", "{f}"]]), "perl": (".pl", [["perl", "{f}"]]), "php": (".php", [["php", "{f}"]]),
+    "r": (".R", [["Rscript", "{f}"]]), "julia": (".jl", [["julia", "{f}"]]), "lua": (".lua", [["lua", "{f}"]]),
+    "go": (".go", [["go", "run", "{f}"]]), "java": (".java", [["java", "{f}"]]),
+    "c": (".c", [["gcc", "-O2", "{f}", "-o", "{x}", "-lm"], ["{x}"]]), "cpp": (".cpp", [["g++", "-O2", "-std=c++17", "{f}", "-o", "{x}"], ["{x}"]]),
+    "c++": (".cpp", [["g++", "-O2", "-std=c++17", "{f}", "-o", "{x}"], ["{x}"]]), "rust": (".rs", [["rustc", "-O", "{f}", "-o", "{x}"], ["{x}"]]),
+    "powershell": (".ps1", [["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "{f}"]]), "pwsh": (".ps1", [["pwsh", "-NoProfile", "-File", "{f}"]]),
+    "cmd": (".bat", [["cmd", "/c", "{f}"]]), "bat": (".bat", [["cmd", "/c", "{f}"]]),
+}
+'''
+_LG = {}
+exec(LANGS_SRC, _LG)
+LANGS = _LG["_LANGS"]
+
 WORKER = r'''
 import ast, base64, io, json, os, signal, sys, traceback
 _out = sys.stdout
@@ -286,18 +304,7 @@ def _tracer(rid, bps):
         return tr
     return tr
 # Cells that start with %%bash, %%node, %%cpp and so on run with that language's own tools on this machine.
-_LANGS = {
-    "bash": (".sh", [["bash", "{f}"]]), "sh": (".sh", [["sh", "{f}"]]), "zsh": (".sh", [["zsh", "{f}"]]),
-    "node": (".js", [["node", "{f}"]]), "js": (".js", [["node", "{f}"]]), "javascript": (".js", [["node", "{f}"]]),
-    "ts": (".ts", [["node", "--experimental-strip-types", "--no-warnings", "{f}"]]), "typescript": (".ts", [["node", "--experimental-strip-types", "--no-warnings", "{f}"]]),
-    "ruby": (".rb", [["ruby", "{f}"]]), "perl": (".pl", [["perl", "{f}"]]), "php": (".php", [["php", "{f}"]]),
-    "r": (".R", [["Rscript", "{f}"]]), "julia": (".jl", [["julia", "{f}"]]), "lua": (".lua", [["lua", "{f}"]]),
-    "go": (".go", [["go", "run", "{f}"]]), "java": (".java", [["java", "{f}"]]),
-    "c": (".c", [["gcc", "-O2", "{f}", "-o", "{x}", "-lm"], ["{x}"]]), "cpp": (".cpp", [["g++", "-O2", "-std=c++17", "{f}", "-o", "{x}"], ["{x}"]]),
-    "c++": (".cpp", [["g++", "-O2", "-std=c++17", "{f}", "-o", "{x}"], ["{x}"]]), "rust": (".rs", [["rustc", "-O", "{f}", "-o", "{x}"], ["{x}"]]),
-    "powershell": (".ps1", [["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "{f}"]]), "pwsh": (".ps1", [["pwsh", "-NoProfile", "-File", "{f}"]]),
-    "cmd": (".bat", [["cmd", "/c", "{f}"]]), "bat": (".bat", [["cmd", "/c", "{f}"]]),
-}
+''' + LANGS_SRC + r'''
 def _other(rid, lang, body):
     import subprocess, tempfile, shutil
     ext, steps = _LANGS[lang]
@@ -730,7 +737,30 @@ def git_op(m, emit, frm):
         if code:
             raise ValueError("git clone failed: " + out.strip()[-400:])
         return {"name": name}
+    if op == "nxhuman" and not m.get("repo"):
+        # nxHuman (npx nxhuman) writes AI rules into a scratch folder; the app adds the files to a repository
+        import tempfile, shutil
+        d = tempfile.mkdtemp(prefix="pn-nx-")
+        try:
+            out = _nxhuman(d)
+            return {"files": {n: open(os.path.join(d, n), encoding="utf-8").read() for n in (".rules", ".nxlogs") if os.path.isfile(os.path.join(d, n))}, "out": out}
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
     repo = _find_repo(m.get("repo") or "")
+    if op == "nxhuman":
+        return {"out": _nxhuman(repo), **_status(repo)}
+    if op == "grep":
+        q = (m.get("q") or "").strip()
+        if not q: return {"hits": []}
+        code, out = _git(["grep", "-n", "-I", "-i", "-F", "--full-name", "--untracked", "-e", q], repo, 60)
+        hits = []
+        for line in out.splitlines()[:400]:
+            path, _, rest = line.partition(":"); n, _, text = rest.partition(":")
+            if n.isdigit(): hits.append({"path": path, "line": int(n), "text": text[:300]})
+        return {"hits": hits}
+    if op == "run":
+        threading.Thread(target=_run_file, args=(repo, m, emit, frm), daemon=True).start()
+        return {"started": True}
     if op == "info":
         s = _status(repo)
         _, files = _git(["ls-files", "-z", "--cached", "--others", "--exclude-standard"], repo, 60)
@@ -800,6 +830,64 @@ def git_op(m, emit, frm):
         threading.Thread(target=_run_tests, args=(repo, m, emit, frm), daemon=True).start()
         return {"started": True}
     raise ValueError("Unknown Git request.")
+
+
+EXT_LANG = {"py": "python", "sh": "bash", "js": "node", "mjs": "node", "ts": "ts", "rb": "ruby", "pl": "perl", "php": "php", "r": "r", "jl": "julia", "lua": "lua",
+            "go": "go", "java": "java", "c": "c", "cpp": "cpp", "cc": "cpp", "cxx": "cpp", "rs": "rust", "ps1": "powershell", "bat": "cmd", "cmd": "cmd"}
+
+
+def _nxhuman(folder):
+    import shutil
+    npx = shutil.which("npx") or shutil.which("npx.cmd")
+    if not npx:
+        raise ValueError("nxHuman needs Node.js (npx) on this machine. Install Node.js 18 or newer, then try again.")
+    r = subprocess.run([npx, "-y", "nxhuman"], cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+    if r.returncode != 0 or not os.path.isfile(os.path.join(folder, ".rules")):
+        raise ValueError("nxHuman did not finish: " + ((r.stdout or "") + (r.stderr or "")).strip()[-400:])
+    return (r.stdout or "").strip()[-600:]
+
+
+def _run_file(repo, m, emit, frm):
+    """Run one file of a repository with this machine's tools, in the file's own folder, and stream the output."""
+    import shutil, tempfile
+    rid = m.get("id") + ":r"
+    say = lambda kind, text: emit({"t": "out", "id": rid, "kind": kind, "name": "stdout", "text": text, "to": frm})
+    try:
+        path = _inside(repo, m.get("path") or "")
+        ext = path.rsplit(".", 1)[-1].lower() if "." in os.path.basename(path) else ""
+        lang = EXT_LANG.get(ext)
+        args = [str(a) for a in (m.get("args") or [])][:50]
+        if not lang:
+            raise ValueError("pocnote does not know how to run .%s files." % ext)
+        d = tempfile.mkdtemp(prefix="pn-run-"); x = os.path.join(d, "prog.exe" if os.name == "nt" else "prog")
+        steps = [[sys.executable, "-u", "{f}"]] if lang == "python" else LANGS[lang][1]
+        if lang == "java":
+            steps = [["java", "{f}"]]
+        for i, step in enumerate(steps):
+            cmd = [a.replace("{f}", path).replace("{x}", x) for a in step]
+            if i == len(steps) - 1:
+                cmd += args
+            if cmd[0] != x and not shutil.which(cmd[0]):
+                raise ValueError("%s is not installed on this machine." % cmd[0])
+            if i == 0:
+                say("stream", "$ " + " ".join([os.path.basename(cmd[0])] + [os.path.relpath(c, repo) if c == path else c for c in cmd[1:]]) + "\n")
+            p = subprocess.Popen(cmd, cwd=os.path.dirname(path), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
+            buf, t0 = "", time.time()
+            for line in p.stdout:
+                buf += line.replace(d + os.sep, "")
+                if len(buf) > 2000 or time.time() - t0 > 0.3:
+                    say("stream", buf); buf, t0 = "", time.time()
+            if buf:
+                say("stream", buf)
+            code = p.wait()
+            if code != 0:
+                say("error", ("The compiler" if i < len(steps) - 1 else "The program") + " stopped with exit code %d." % code)
+                emit({"t": "done", "id": rid, "ok": False, "code": code, "to": frm}); shutil.rmtree(d, ignore_errors=True); return
+        shutil.rmtree(d, ignore_errors=True)
+        emit({"t": "done", "id": rid, "ok": True, "code": 0, "to": frm})
+    except Exception as e:
+        say("error", str(e))
+        emit({"t": "done", "id": rid, "ok": False, "to": frm})
 
 
 def _run_tests(repo, m, emit, frm):

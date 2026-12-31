@@ -122,6 +122,10 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
 }
 @media (max-width:520px){.where{grid-template-columns:1fr}.wrap{padding:0 18px}section{padding:64px 0}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.dl{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;margin-top:20px}
+.dlc{display:flex;flex-direction:column;gap:4px;padding:18px;border-radius:16px;border:1px solid var(--line);background:var(--paper);color:var(--ink);text-decoration:none}
+.dlc:hover{border-color:var(--soft)}.dlc b{font-size:18px}.dlc span{color:var(--ink)}.dlc small{color:var(--soft);font-size:13px}
+.ctas a+a{margin-left:0}
 </style>
 </head>
 <body>
@@ -142,9 +146,10 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
     <p class="lede">pocnote is a notebook made for typing on a phone. Each cell runs on the phone first, and moves by itself to one of your computers or a GPU when it needs one. Its variables go with it.</p>
     <div class="ctas">
       <a class="btn pri" href="app.html" id="openMain">Open pocnote</a>
-      <a class="btn sec" href="#computer">Add your machines</a>
+      <a class="btn sec" href="#get">Get the apps</a>
+      <a class="btn sec" href="app.html#learn">Learn to code</a>
     </div>
-    <p class="fine">Free, no account. Your notebooks stay in your browser.</p>
+    <p class="fine">Free, no account. Your notebooks stay in your browser. Android, Windows, macOS, Linux and the web.</p>
   </div>
 
   <div class="stage" aria-label="A pocnote cell running on a phone, on a computer and on a Kaggle GPU">
@@ -178,11 +183,11 @@ model = Net().to(<span class="s">"cuda"</span>)
 
 <section id="where">
   <div class="wrap">
-    <h2>Pick where each cell runs</h2>
-    <p class="intro">One notebook, four places to run it. Choose for the whole notebook from the chip at the top, or for a single heavy cell from its menu.</p>
+    <h2>Each cell runs where it fits best</h2>
+    <p class="intro">Auto runs every cell on the device first and moves it, with its variables, when it needs more: a package the browser cannot load, a GPU, or more memory. You can still pin a notebook or a cell to one place.</p>
     <div class="where">
       <div class="place"><h3><i class="dot"></i>This phone</h3><p>Python runs inside the browser, even offline. Nothing to set up.</p><p class="best">Best for learning and small data.</p></div>
-      <div class="place"><h3><i class="dot" style="background:#2f6fec"></i>Your computer</h3><p>Your own Python, files, packages and GPU, reached from anywhere with a pairing code.</p><p class="best">Best for real projects.</p></div>
+      <div class="place"><h3><i class="dot" style="background:#2f6fec"></i>Your machines</h3><p>Your own Python, files, packages and GPUs: one computer or a whole lab, pooled together.</p><p class="best">Best for real projects.</p></div>
       <div class="place"><h3><i class="dot" style="background:#c98a00"></i>Kaggle</h3><p>Free GPU time with your own Kaggle token. Each run is a batch job.</p><p class="best">Best for long training runs.</p></div>
       <div class="place"><h3><i class="dot" style="background:#b8b8bf"></i>Google Colab</h3><span class="soon" style="align-self:flex-start">Coming soon</span><p>Google's machines through the official Colab API, with your Google sign-in.</p><p class="best">Waiting on Google's approval.</p></div>
     </div>
@@ -195,8 +200,8 @@ model = Net().to(<span class="s">"cuda"</span>)
       <h2>Your computer, from anywhere</h2>
       <p class="intro">Leave your computer on at home and run cells on it from college, the train, or anywhere else. Nothing to install, no router settings.</p>
       <ol class="steps">
-        <li><b>Run one command on the computer</b><p>It needs only Python 3.8 or newer. The command fetches one small file and runs it; it opens an outgoing link, so nothing on your computer listens for connections.</p></li>
-        <li><b>Type the code it shows into pocnote</b><p>Pair once. The code is kept on both sides, so next time it reconnects by itself. Each code works with one computer only.</p></li>
+        <li><b>Copy the join command from pocnote</b><p>Open Where code runs. The command already holds your workspace key, so there is nothing to type back. It needs only Python 3.8 or newer and opens an outgoing link, so nothing on your computer listens for connections.</p></li>
+        <li><b>Run it on every machine you have</b><p>A laptop, a lab full of PCs, a GPU server. They all join one workspace: Auto sends heavy cells to them, and <code>pocnote.map</code> spreads work over every core.</p></li>
       </ol>
     </div>
     <div>
@@ -222,6 +227,51 @@ model = Net().to(<span class="s">"cuda"</span>)
       <div><h3>Works with Colab and Jupyter files</h3><p>Import and export .ipynb notebooks. Colab and Jupyter shortcuts work on a computer.</p></div>
       <div><h3>Private by default</h3><p>Notebooks live in your browser. Kaggle tokens stay on your device and are never stored by pocnote.</p></div>
     </div>
+  </div>
+</section>
+
+<section id="ide">
+  <div class="wrap">
+    <h2>A real IDE, not just a notebook</h2>
+    <p class="intro">Everything you expect from a desktop editor, on a phone, a tablet or a lab PC.</p>
+    <div class="facts">
+      <div><h3>Notebooks and plain scripts</h3><p>Write notebooks, or projects of files that import each other. Press Run on any file.</p></div>
+      <div><h3>Many languages</h3><p>Python runs in the browser. C, C++, Java, Go, Rust, JavaScript, TypeScript, R, Ruby, Bash and more compile and run on your machines.</p></div>
+      <div><h3>Debugger and refactoring</h3><p>Breakpoints, step by step, live variables. Rename a name everywhere, tidy imports, find and replace.</p></div>
+      <div><h3>Git everywhere</h3><p>GitHub, GitLab and Bitbucket from the browser; any host through your lab machines. One-tap Pull, Pull all, search inside files, branches, merges and pull requests.</p></div>
+      <div><h3>Edit together, live</h3><p>Share a link and edit the same notebook at the same time, with everyone’s cursor on screen.</p></div>
+      <div><h3>AI that runs on the CPU</h3><p>A small coding model on your own device, no GPU needed. It follows your project’s rules, including <a href="https://github.com/PrajjwalDatir/nxhuman">nxHuman</a> <code>.rules</code> files.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="learn">
+  <div class="wrap">
+    <h2>Learn to code, one bite at a time</h2>
+    <p class="intro">Short lessons that feel like a game, with XP, streaks and badges. Every answer is real Python, checked as you go.</p>
+    <div class="where">
+      <div class="place"><h3>Corgi Quest</h3><p>Ages 7 and up. Guide Pip the corgi home with Python commands: steps, loops and decisions.</p></div>
+      <div class="place"><h3>Python Basics</h3><p>Print, variables, decisions, loops, lists, dictionaries, functions and debugging.</p></div>
+      <div class="place"><h3>Data Structures &amp; Algorithms</h3><p>Binary search, stacks, queues, hashing, sorting, recursion, trees, graphs and dynamic programming.</p></div>
+      <div class="place"><h3>AI from Scratch</h3><p>Fit a line, gradient descent, nearest neighbours, a perceptron, word vectors, a tiny language model and a neural network.</p></div>
+    </div>
+    <div class="ctas"><a class="btn pri" href="app.html#learn">Start learning</a></div>
+  </div>
+</section>
+
+<section id="get">
+  <div class="wrap">
+    <h2>Get pocnote</h2>
+    <p class="intro">The same app everywhere. Installers come from the latest build on GitHub.</p>
+    <div class="dl">
+      <a class="dlc" href="https://github.com/RexLapis1504/pocnote/releases/latest/download/pocnote-android.apk"><b>Android</b><span>APK for phones and tablets</span><small>Allow installs from your browser when asked.</small></a>
+      <a class="dlc" href="https://github.com/RexLapis1504/pocnote/releases/latest/download/pocnote-windows-setup.exe"><b>Windows</b><span>Installer (.exe)</span><small>Also as <u>.msi</u> on the release page.</small></a>
+      <a class="dlc" href="https://github.com/RexLapis1504/pocnote/releases/latest/download/pocnote-macos.dmg"><b>macOS</b><span>Disk image (.dmg)</span><small>Not signed yet: right-click, Open, the first time.</small></a>
+      <a class="dlc" href="https://github.com/RexLapis1504/pocnote/releases/latest/download/pocnote-linux.AppImage"><b>Linux</b><span>AppImage</span><small>A .deb is on the release page.</small></a>
+      <a class="dlc" href="app.html"><b>iPhone and iPad</b><span>Open in Safari</span><small>Share, then Add to Home Screen.</small></a>
+      <a class="dlc" href="app.html"><b>Any browser</b><span>No install</span><small>Works offline after the first visit.</small></a>
+    </div>
+    <p class="fine"><a href="https://github.com/RexLapis1504/pocnote/releases/latest">All files on the release page</a> · <a href="https://github.com/RexLapis1504/pocnote">Source code on GitHub</a></p>
   </div>
 </section>
 

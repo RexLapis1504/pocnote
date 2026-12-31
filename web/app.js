@@ -1,6 +1,8 @@
 import { firstToken } from './suggest.js';
 import { makeGit } from './git.js';
-import { makeFun } from './fun.js';
+import { makeFun, SPRITES } from './fun.js';
+import { makeLive, diff } from './live.js';
+import { makeLearn } from './learn.js';
 
 {
   // ---------- small helpers ----------
@@ -140,7 +142,8 @@ import { makeFun } from './fun.js';
   const save = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => store.set('pnb.v2', data), 250); };
   const findProject = (pid) => data.projects.find((p) => p.id === pid);
   const findNotebook = (p, nid) => p && p.notebooks.find((n) => n.id === nid);
-  const touch = (p, nb) => { const t = Date.now(); if (nb) nb.updated = t; if (p) p.updated = t; save(); };
+  let liveHook = null; // set once live editing is ready
+  const touch = (p, nb) => { const t = Date.now(); if (nb) nb.updated = t; if (p) p.updated = t; save(); if (nb && nb.live && liveHook) liveHook(nb); };
 
   // ---------- view state ----------
   let route = { view: 'home' };
@@ -217,6 +220,11 @@ import { makeFun } from './fun.js';
     if ((m = h.match(/^p-([a-z0-9]+)$/)) && findProject(m[1])) return { view: 'project', pid: m[1] };
     if (h === 'repos') return { view: 'repos' };
     if ((m = h.match(/^mrepo\/([a-z0-9]+)\/([\w.-]+)$/))) return { view: 'repo', aid: m[1], name: m[2] };
+    if ((m = h.match(/^local\/([a-z0-9]+)$/))) return { view: 'repo', local: m[1] };
+    if ((m = h.match(/^(gl|bb)\/(.+)\/([\w.-]+?)(?:@(.+))?$/))) return { view: 'repo', host: m[1], owner: m[2], name: m[3], branch: m[4] ? decodeURIComponent(m[4]) : '' };
+    if (h === 'learn') return { view: 'learn' };
+    if ((m = h.match(/^learn\/([\w-]+)$/))) return { view: 'lesson', id: m[1] };
+    if ((m = h.match(/^live=([A-HJ-NP-Z2-9]{10})\.([A-Za-z0-9_-]{20,64})$/))) return { view: 'live', code: m[1], key: m[2] };
     if ((m = h.match(/^repo\/([\w.-]+)\/([\w.-]+)(?:@(.+))?$/))) return { view: 'repo', owner: m[1], name: m[2], branch: m[3] ? decodeURIComponent(m[3]) : '' };
     return { view: 'home' };
   }
@@ -237,21 +245,25 @@ import { makeFun } from './fun.js';
   }
 
   function render() {
-    route = parseHash(); document.body.classList.remove('home', 'wide');
+    route = parseHash(); document.body.classList.remove('home', 'wide', 'learning');
+    if ($('liveChip')) $('liveChip').hidden = true;
     setEditing(false);
     if (route.view === 'home') renderHome();
     else if (route.view === 'repos') git.renderRepos();
     else if (route.view === 'repo') git.renderRepo(route);
     else if (route.view === 'project') renderProject();
+    else if (route.view === 'live') joinLive(route.code, route.key);
+    else if (route.view === 'learn') learn.renderHome();
+    else if (route.view === 'lesson') learn.renderLesson(route.id);
     else renderNotebook();
   }
 
   // ---------- home: projects ----------
   // the three places in pocnote: notebooks, GitHub repos, and the machines that run code
-  const homeTabs = (on) => `<nav class="htabs" aria-label="Sections"><button data-tab="notebooks" aria-current="${on === 'notebooks'}">Notebooks</button><button data-tab="repos" aria-current="${on === 'repos'}">Repos</button><button data-tab="machines">Machines${onlineMachines().length ? ` <i class="hcount">${onlineMachines().length}</i>` : ''}</button></nav>`;
+  const homeTabs = (on) => `<nav class="htabs" aria-label="Sections"><button data-tab="notebooks" aria-current="${on === 'notebooks'}">Notebooks</button><button data-tab="repos" aria-current="${on === 'repos'}">Repos</button><button data-tab="learn" aria-current="${on === 'learn'}">Learn</button><button data-tab="machines">Machines${onlineMachines().length ? ` <i class="hcount">${onlineMachines().length}</i>` : ''}</button></nav>`;
   document.addEventListener('click', (e) => {
     const t = e.target.closest('.htabs [data-tab]'); if (!t) return;
-    if (t.dataset.tab === 'notebooks') go(''); else if (t.dataset.tab === 'repos') go('repos'); else openCompute();
+    if (t.dataset.tab === 'notebooks') go(''); else if (t.dataset.tab === 'repos') go('repos'); else if (t.dataset.tab === 'learn') go('learn'); else openCompute();
   });
   const preview = (nb) => { const c = nb.cells.find((k) => k.type === 'code' && k.src.trim()); return c ? c.src.split('\n').slice(0, 3).join('\n') : ''; };
   const nbCard = (p, n, showProject) => `<div class="card"><button class="grow" data-nb="${p.id}-${n.id}"${showProject ? '' : ` data-open="${n.id}"`}><span class="ctitle">${esc(n.name)}</span>
@@ -357,6 +369,94 @@ import { makeFun } from './fun.js';
       toast(`Imported ${plural(cells.length, 'cell')}.`);
     } catch { toast('That file is not a notebook this app can read (.ipynb with code or text cells).'); }
   });
+
+  // ---------- live co-editing ----------
+  const isShown = (nb) => route.view === 'notebook' && cur().nb && cur().nb.id === nb.id;
+  function applyRemote(s) {
+    const ch = live.pull(s); save();
+    if (!isShown(s.nb)) return;
+    $('title').textContent = s.nb.name;
+    if (ch.structure) {
+      const keep = ed && edCell ? { id: edCell.id, at: ed.indexFromPos(ed.getCursor()), focus: ed.hasFocus() } : null;
+      if (keep && !s.nb.cells.some((c) => c.id === keep.id)) openId = null;
+      paintCells(false);
+      if (keep && ed && edCell && edCell.id === keep.id) { ed.setCursor(ed.posFromIndex(Math.min(keep.at, ed.getValue().length))); if (keep.focus) ed.focus(); }
+    } else {
+      for (const id of ch.texts) {
+        const c = s.nb.cells.find((x) => x.id === id); if (!c) continue;
+        if (ed && edCell && edCell.id === id) {
+          const now = ed.getValue(); if (now === c.src) continue;
+          const d = diff(now, c.src);
+          ed.replaceRange(d.ins, ed.posFromIndex(d.at), ed.posFromIndex(d.at + d.del), 'remote');
+        } else {
+          const el = document.querySelector(`.cell[data-id="${CSS.escape(id)}"] pre.code`);
+          if (el) { el.textContent = ''; if (c.src) CodeMirror.runMode(c.src, modeFor(c.src, () => {}), el); }
+        }
+      }
+    }
+    showCursors();
+  }
+  let curTimer = null;
+  function liveCursor() {
+    const nb = cur().nb; if (!nb || !nb.live || !ed || !edCell) return;
+    clearTimeout(curTimer); curTimer = setTimeout(() => { const s = live.get(nb); if (s && ed && edCell) live.cursor(s, edCell.id, ed.indexFromPos(ed.getCursor())); }, 80);
+  }
+  let marks = [];
+  function showCursors() {
+    marks.forEach((m) => m.clear()); marks = [];
+    document.querySelectorAll('.cell[data-peer]').forEach((el) => { el.removeAttribute('data-peer'); el.style.removeProperty('--peer'); el.removeAttribute('title'); });
+    if (route.view !== 'notebook') return;
+    const nb = cur().nb; const s = nb && live.get(nb); if (!s) return;
+    for (const [, p] of s.peers) {
+      if (!p.cell) continue;
+      if (ed && edCell && edCell.id === p.cell && typeof p.pos === 'number') {
+        const w = document.createElement('span'); w.className = 'peercur'; w.style.setProperty('--peer', p.color || '#888'); w.dataset.name = p.name || '';
+        marks.push(ed.setBookmark(ed.posFromIndex(Math.min(p.pos, ed.getValue().length)), { widget: w, insertLeft: true }));
+      } else {
+        const el = document.querySelector(`.cell[data-id="${CSS.escape(p.cell)}"]`);
+        if (el) { el.dataset.peer = '1'; el.style.setProperty('--peer', p.color || '#888'); el.title = `${p.name} is here`; }
+      }
+    }
+  }
+  function paintLive(s) {
+    const chip = $('liveChip'); if (!chip) return;
+    const nb = route.view === 'notebook' ? cur().nb : null;
+    if (!s || !nb || s.nb.id !== nb.id) { chip.hidden = true; return; }
+    const people = [{ ...live.me(), you: true }, ...[...s.peers.values()]];
+    chip.hidden = false;
+    chip.innerHTML = `${people.slice(0, 5).map((x) => `<i class="pdot" style="--peer:${esc(x.color || '#888')}" title="${esc(x.name || '')}${x.you ? ' (you)' : ''}">${esc((x.name || '?')[0])}</i>`).join('')}<span>${s.ws && s.ws.readyState === 1 ? (s.synced ? `Live · ${people.length}` : 'Joining…') : 'Reconnecting…'}</span>`;
+    chip.onclick = () => shareLive(nb);
+    if (s.synced && !s.shownOnce && isShown(s.nb)) { s.shownOnce = true; if (!s.nb.live.host) paintCells(false); }
+  }
+  async function shareLive(nb) {
+    let s = live.get(nb);
+    if (!s) { s = await live.start(nb); touch(cur().p, nb); paintLive(s); }
+    const link = live.linkOf(s);
+    openSheet(`<h2>Live session</h2><p>Anyone with this link can edit <b>${esc(nb.name)}</b> with you right now. Each person runs cells on their own Python; outputs are not shared.</p>
+      <div class="pair"><input id="liveLink" readonly value="${esc(link)}" aria-label="Live link"><button class="btn primary" id="liveCopy">Copy link</button></div>
+      <div class="phonebox"><div id="liveQr" aria-label="QR code for the live link"></div><p><b>Join from a phone:</b> scan with the camera.</p></div>
+      <h3>People here</h3><div id="livePeople"></div>
+      <div class="pair"><input id="liveName" value="${esc(live.me().name)}" aria-label="Your name"><button class="btn" id="liveRename">Change my name</button></div>
+      <div class="prow"><button class="btn danger" id="liveStop">Leave the live session</button></div>`, (host) => {
+      const ppl = () => { const sx = live.get(nb); host.querySelector('#livePeople').innerHTML = [{ ...live.me(), you: true }, ...(sx ? sx.peers.values() : [])].map((x) => `<div class="prrow"><i class="pdot" style="--peer:${esc(x.color || '#888')}">${esc((x.name || '?')[0])}</i><div class="grow">${esc(x.name || 'Someone')}${x.you ? ' (you)' : ''}</div></div>`).join(''); };
+      ppl();
+      host.querySelector('#liveCopy').onclick = async () => { try { await navigator.clipboard.writeText(link); toast('Live link copied.'); } catch { host.querySelector('#liveLink').select(); toast('Select the link and copy it.'); } };
+      host.querySelector('#liveRename').onclick = () => { const v = host.querySelector('#liveName').value.trim(); if (v) { prefs.liveName = v.slice(0, 30); savePrefs(); ppl(); paintLive(live.get(nb)); toast('Name changed.'); } };
+      host.querySelector('#liveStop').onclick = () => { live.stop(nb); touch(cur().p, nb); closeSheet(); paintLive(null); toast('You left the live session. Your copy stays here.'); };
+      loadScript('https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js').then(() => { const q = host.querySelector('#liveQr'); if (q) new QRCode(q, { text: link, width: 140, height: 140, colorDark: '#000000', colorLight: '#ffffff' }); }).catch(() => {});
+    });
+  }
+  function joinLive(code, key) {
+    let p = data.projects.find((x) => x.live); let nb = null;
+    for (const pj of data.projects) for (const n of pj.notebooks) if (n.live && n.live.code === code) { p = pj; nb = n; }
+    if (!nb) {
+      if (!p) { p = { id: uid(), name: 'Live sessions', live: true, updated: Date.now(), notebooks: [] }; data.projects.push(p); }
+      nb = { id: uid(), name: 'Live notebook', runtime: 'auto', updated: Date.now(), cells: [], live: { code, key, host: false } };
+      p.notebooks.unshift(nb); save();
+    }
+    history.replaceState(null, '', `#n-${p.id}-${nb.id}`); render();
+    toast('Joining the live session…', 2500);
+  }
 
   // ---------- command palette: every action, searchable (Ctrl+Shift+P or F1) ----------
   function paletteItems() {
@@ -476,41 +576,75 @@ import { makeFun } from './fun.js';
   }
   async function saveToRepo(nb) {
     commitEditor();
-    if (nb.repo.aid) {
-      try { await git.saveFromNotebook(nb.repo, notebookToFile(nb)); } catch (err) { toast(friendly(err), 6000); return; }
-      toast(`Saved to ${nb.repo.path} on ${nb.repo.owner}. Commit & push from the repo.`, 5000); go(`mrepo/${nb.repo.aid}/${nb.repo.name}`); return;
-    }
-    if (!prefs.ghToken) { toast('Connect GitHub under Repos first.'); return; }
-    await git.saveFromNotebook(nb.repo, notebookToFile(nb));
-    toast(`Saved to ${nb.repo.path} in your changes. Push it from the repo.`, 5000);
-    go(`repo/${nb.repo.owner}/${nb.repo.name}@${nb.repo.branch}`);
+    try { await git.saveFromNotebook(nb.repo, notebookToFile(nb)); } catch (err) { toast(friendly(err), 6000); return; }
+    toast(nb.repo.aid ? `Saved to ${nb.repo.path} on ${nb.repo.owner}. Commit & push from the repo.` : nb.repo.local ? `Saved to ${nb.repo.path} in ${nb.repo.name}.` : `Saved to ${nb.repo.path} in your changes. Push it from the repo.`, 5000);
+    go(git.linkRoute(nb.repo));
   }
   const machineGit = (aid, op, args = {}) => pcCall({ t: 'git', op, ...args }, aid, 45 * 60e3).then((r) => {
     if (!r) throw new Error('The machine did not answer. Check that pocnote is still running there.');
     if (!r.ok) throw new Error(r.error || 'Git did not work on that machine.');
     return r.data;
   });
-  const machineTests = (aid, repo, onOut) => new Promise((resolve) => {
-    const id = uid(); pc.pending.set(`${id}:t`, { aid, out: onOut, finish: resolve });
-    pc.pending.set(id, { aid, finish: (r) => { if (r && r.ok === false) { onOut({ text: r.error || 'Could not start the tests.' }); pc.pending.delete(`${id}:t`); resolve(false); } } });
-    try { pc.ws.send(JSON.stringify({ t: 'git', op: 'test', repo, id, to: aid })); } catch { resolve(false); }
+  // A Git request whose output streams back (tests, running a file): answers come as out/done on id + suffix.
+  const machineStream = (aid, msg, suffix, onOut) => new Promise((resolve) => {
+    const id = uid(); pc.pending.set(`${id}${suffix}`, { aid, out: onOut, finish: resolve });
+    pc.pending.set(id, { aid, finish: (r) => { if (r && r.ok === false) { onOut({ kind: 'error', text: r.error || 'Could not start it.' }); pc.pending.delete(`${id}${suffix}`); resolve(false); } } });
+    try { pc.ws.send(JSON.stringify({ t: 'git', ...msg, id, to: aid })); } catch { resolve(false); }
   });
-  const git = makeGit({ tabs: (on) => homeTabs(on), machines: () => onlineMachines(), machineGit, machineTests, openSheet, closeSheet, $, esc, toast, ask, confirmDlg, setTop, actions, go, store, prefs, savePrefs, showPop, loadScript, ICON, DEVICE, fmtAgo: ago, openAsNotebook });
+  const machineTests = (aid, repo, onOut) => machineStream(aid, { op: 'test', repo }, ':t', onOut);
+  // Run one file: Python in this browser (with the project's files), JavaScript in a sandbox,
+  // other languages on a machine that has them, and any file of a machine repository on its machine.
+  const EXT_LANG = { sh: 'bash', ts: 'ts', mjs: 'node', rb: 'ruby', pl: 'perl', php: 'php', r: 'r', jl: 'julia', lua: 'lua', go: 'go', java: 'java', c: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', rs: 'rust', ps1: 'powershell', bat: 'cmd', cmd: 'cmd' };
+  async function runFile({ path, text, ext, args, files, machine, out }) {
+    if (machine) {
+      const m = pc.machines.get(machine.aid); if (!m || !m.online) throw new Error('That machine is offline. Start pocnote on it again.');
+      const ok = await machineStream(machine.aid, { op: 'run', repo: machine.repo, path, args }, ':r', out);
+      return { ok, where: `on ${m.host}` };
+    }
+    if (ext === 'py') {
+      await phoneWait(() => {});
+      const ok = await new Promise((resolve) => { const id = uid(); phoneRuns.set(id, { out, resolve: (r) => resolve(r.ok), show: () => {} }); worker.postMessage({ type: 'runfile', id, files, main: path, args }); });
+      return { ok, where: 'in this browser' };
+    }
+    if (ext === 'js') return { ok: await runJsSandbox(text, out), where: 'in this browser' };
+    const lang = EXT_LANG[ext];
+    if (!lang) throw new Error(`pocnote does not know how to run .${ext} files.`);
+    const c = { id: uid(), src: `%%${lang}\n${text}` };
+    const extra = {};
+    const ok = await runLang(c, lang, out, () => {}, extra, null);
+    return { ok, where: extra.host ? `on ${extra.host}` : '' };
+  }
+  function runJsSandbox(code, out) { // a throwaway worker: no page access, stopped after 60 s
+    return new Promise((resolve) => {
+      const boot = `const fmt=(a)=>a.map((x)=>typeof x==='string'?x:(()=>{try{return JSON.stringify(x)}catch{return String(x)}})()).join(' ');
+        self.console={log:(...a)=>postMessage({k:'o',t:fmt(a)}),info:(...a)=>postMessage({k:'o',t:fmt(a)}),warn:(...a)=>postMessage({k:'e',t:fmt(a)}),error:(...a)=>postMessage({k:'e',t:fmt(a)})};
+        self.onmessage=async(e)=>{try{await (0,eval)('(async()=>{'+e.data+'\\n})()');postMessage({k:'done',ok:true})}catch(err){postMessage({k:'e',t:String(err&&err.stack||err)});postMessage({k:'done',ok:false})}};`;
+      const url = URL.createObjectURL(new Blob([boot], { type: 'text/javascript' }));
+      const w = new Worker(url); URL.revokeObjectURL(url);
+      const end = (ok) => { clearTimeout(t); w.terminate(); resolve(ok); };
+      const t = setTimeout(() => { out({ kind: 'error', text: 'Stopped after 60 seconds.' }); end(false); }, 60000);
+      w.onmessage = (e) => { const m = e.data; if (m.k === 'o') out({ kind: 'stream', text: `${m.t}\n` }); else if (m.k === 'e') out({ kind: 'error', text: `${m.t}\n` }); else if (m.k === 'done') end(m.ok); };
+      w.onerror = (e) => { out({ kind: 'error', text: e.message }); end(false); };
+      w.postMessage(code);
+    });
+  }
+  const git = makeGit({ tabs: (on) => homeTabs(on), machines: () => onlineMachines(), machineGit, machineTests, runFile, openSheet, closeSheet, $, esc, toast, ask, confirmDlg, setTop, actions, go, store, prefs, savePrefs, showPop, loadScript, ICON, DEVICE, fmtAgo: ago, openAsNotebook });
 
   // ---------- notebook ----------
   function renderNotebook() {
     const { p, nb } = cur();
     setTop({ title: nb.name, back: p.name, runtime: true });
     $('view').innerHTML = '<div class="cells" id="cells"></div>';
-    paintCells();
+    if (nb.live && !live.get(nb)) live.open(nb, nb.live.code, nb.live.key, false).then((s) => paintLive(s));
+    paintCells(); paintLive(live.get(nb));
     actions([
       { round: true, icon: ICON.plus, aria: 'Add cell', act: (b) => addMenu(b) },
       { label: openId ? 'Run' : 'Run all', icon: ICON.play, primary: true, act: () => (openId ? runOpen() : runAll()) },
     ]);
     $('menuBtn').onclick = (e) => showPop(e.currentTarget, [
-      { label: 'Command palette', act: openPalette }, { label: 'Run all', act: runAll }, { label: 'Clear outputs', act: () => { nb.cells.forEach((c) => outputs.delete(c.id)); paintCells(); } },
+      { label: nb.live ? 'Live session…' : 'Share live (edit together)…', act: () => shareLive(nb) }, { label: 'Command palette', act: openPalette }, { label: 'Run all', act: runAll }, { label: 'Clear outputs', act: () => { nb.cells.forEach((c) => outputs.delete(c.id)); paintCells(); } },
       { label: 'Where code runs', act: openCompute }, { sep: true },
-      ...(nb.repo ? [{ label: `Save to repo (${nb.repo.path})`, act: () => saveToRepo(nb) }, { label: 'Open the repo', act: () => go(nb.repo.aid ? `mrepo/${nb.repo.aid}/${nb.repo.name}` : `repo/${nb.repo.owner}/${nb.repo.name}@${nb.repo.branch}`) }, { sep: true }] : []),
+      ...(nb.repo ? [{ label: `Save to repo (${nb.repo.path})`, act: () => saveToRepo(nb) }, { label: 'Open the project', act: () => go(git.linkRoute(nb.repo)) }, { sep: true }] : []),
       { label: 'Rename a name everywhere', act: renameEverywhere }, { label: 'Gather imports at the top', act: tidyImports },
       ...(lastRefactor ? [{ label: 'Undo the last refactor', act: () => lastRefactor() }] : []), { sep: true },
       { label: 'Rename notebook', act: async () => { const n = await ask('Rename notebook', nb.name); if (n) { nb.name = n; touch(p, nb); $('title').textContent = n; } } },
@@ -616,6 +750,7 @@ import { makeFun } from './fun.js';
       });
     }
     watchFocus(ed); fun.attach(ed);
+    ed.on('cursorActivity', () => liveCursor()); showCursors();
     if (prefs.keymap === 'vim' && !CodeMirror.Vim) loadVim().then(() => { if (ed) ed.setOption('keyMap', 'vim'); }).catch((err) => toast(friendly(err), 6000));
     ed.on('change', (cm, ch) => {
       c.src = ed.getValue(); touch(cur().p, cur().nb); aiSug = null;
@@ -1982,7 +2117,9 @@ def __pikko_figs():
           $('aiAddText').onclick = () => { const { p, nb } = cur(); const i = nb.cells.indexOf(c); nb.cells.splice(i + 1, 0, cellOf('text', t)); touch(p, nb); closeSheet(); openId = c.id; paintCells(false); toast('Explanation added below the cell.'); };
           return;
         }
-        const sys = 'You write Python for one Jupyter notebook cell. Think briefly, then reply with one ```python code block that holds the whole new cell.';
+        const nbNow = cur().nb; const rules = nbNow && nbNow.repo ? await git.rulesFor(nbNow.repo).catch(() => null) : null;
+        // the project's own AI rules (nxHuman's .rules, AGENTS.md, CLAUDE.md, .cursorrules), kept short for small models
+        const sys = `You write Python for one Jupyter notebook cell. Think briefly, then reply with one \`\`\`python code block that holds the whole new cell.${rules ? `\n\nFollow this project's rules (from ${rules.name}):\n${rules.text.slice(0, prefs.aiVia === 'builtin' ? 1200 : 6000)}` : ''}`;
         const user = kind === 'fix'
           ? `Other cells, for context:\n${others() || '(none)'}\n\nThis cell:\n${c.src}\n\nIt failed with:\n${lastOut}\n\nReturn the corrected cell.`
           : `Other cells, for context:\n${others() || '(none)'}\n\nThis cell now:\n${c.src || '(empty)'}\n\nTask: ${ask}\n\nReturn the new full content of this cell.`;
@@ -2072,6 +2209,19 @@ def __pikko_figs():
   }
   if (!takeConnectLink() && prefs.pcCode) pcOpen();
   startWorker();
+  // ---------- Learn ----------
+  function openCodeAsNotebook(name, code) {
+    let p = data.projects.find((x) => x.name === 'Learn');
+    if (!p) { p = { id: uid(), name: 'Learn', updated: Date.now(), notebooks: [] }; data.projects.push(p); }
+    const nb = { id: uid(), name, runtime: 'auto', updated: Date.now(), cells: [cellOf('code', code)] };
+    p.notebooks.unshift(nb); touch(p, nb); go(`n-${p.id}-${nb.id}`);
+    toast('Opened in a notebook. Change it and run it as much as you like.', 4000);
+  }
+  const learn = makeLearn({ $, esc, toast, setTop, actions, go, store, prefs, workerCall, phoneReady: () => phoneReady, ICON, DEVICE, showPop, confirmDlg, tabs: (on) => homeTabs(on),
+    sprite: (k) => SPRITES[k] || '', openCodeAsNotebook });
+  const live = makeLive({ RELAY, store, prefs, savePrefs, toast, esc, cellOf, uid,
+    onRemote: (s) => applyRemote(s), onPeers: (s) => paintLive(s), onCursor: () => showCursors() });
+  liveHook = (nb) => { const s = live.get(nb); if (s) live.push(s); };
   render();
   paint();
   if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js').catch(() => { /* not allowed here */ }); } catch { /* not allowed here */ } }
