@@ -9,6 +9,7 @@ from urllib.parse import urlparse, parse_qs
 
 objs = {}  # sha -> ("blob", text) | ("tree", {path: blobsha}) | ("commit", {"tree", "parent", "message"})
 refs = {}
+pulls = []  # {"number", "title", "head", "base", "state"}
 
 
 def put(kind, val):
@@ -27,6 +28,36 @@ def head_files(branch="main"):
     return {p: objs[s][1] for p, s in tree.items()}
 
 
+def files_at(sha):
+    return {p: objs[s][1] for p, s in objs[objs[sha][1]["tree"]][1].items()}
+
+
+def ancestors(sha):
+    out, todo = [], [sha]
+    while todo:
+        c = todo.pop(0)
+        if c and c not in out: out.append(c); todo += [objs[c][1]["parent"], objs[c][1].get("parent2")]
+    return out
+
+
+def merge(base, head, message):
+    """Three-way merge of branch head into branch base. Returns 'nothing', 'merged' or 'clash'."""
+    a, b = refs[base], refs[head]
+    if b in ancestors(a): return "nothing"
+    hs = set(ancestors(b)); anc = next(c for c in ancestors(a) if c in hs)
+    fa, fb, fo = files_at(a), files_at(b), files_at(anc)
+    out = {}
+    for path in set(fa) | set(fb) | set(fo):
+        x, y, o = fa.get(path), fb.get(path), fo.get(path)
+        if y == o: v = x
+        elif x == o or x == y: v = y
+        else: return "clash"
+        if v is not None: out[path] = v
+    tree = put("tree", {p: put("blob", t) for p, t in out.items()})
+    refs[base] = put("commit", {"tree": tree, "parent": a, "parent2": b, "message": message, "time": time.time()})
+    return "merged"
+
+
 refs["main"] = commit({"README.md": "# Demo\n", "src/app.py": "print('hello')\n"}, None, "First commit")
 
 
@@ -37,7 +68,7 @@ class H(BaseHTTPRequestHandler):
     def cors(self):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-GitHub-Api-Version, Accept")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, OPTIONS")
 
     def send(self, code, obj):
         b = json.dumps(obj).encode()
@@ -64,7 +95,7 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path); p = u.path
         if p == "/__state":
-            return self.send(200, {"head": refs["main"], "files": head_files(), "branches": list(refs)})
+            return self.send(200, {"head": refs["main"], "files": head_files(), "branches": list(refs), "pulls": pulls})
         if not self.authed(): return
         if p == "/user": return self.send(200, {"login": "rex"})
         if p == "/user/repos":
@@ -74,6 +105,9 @@ class H(BaseHTTPRequestHandler):
         if parts[:3] != ["repos", "rex", "demo"]: return self.send(404, {"message": "Not Found"})
         rest = parts[3:]
         if not rest: return self.send(200, {"default_branch": "main"})
+        if rest == ["pulls"]:
+            return self.send(200, [{"number": x["number"], "title": x["title"], "head": {"ref": x["head"]}, "base": {"ref": x["base"]}, "user": {"login": "rex"},
+                                    "created_at": "2026-12-31T00:00:00Z", "updated_at": "2026-12-31T00:00:00Z"} for x in pulls if x["state"] == "open"])
         if rest == ["branches"]: return self.send(200, [{"name": b} for b in refs])
         if rest[0] == "branches": return self.send(200, self.branch_json(rest[1])) if rest[1] in refs else self.send(404, {"message": "Branch not found"})
         if rest[:2] == ["git", "trees"]:
@@ -95,12 +129,23 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urlparse(self.path)
         if u.path == "/__push":  # someone else pushes
-            b = self.body(); files = head_files(); files.update(b["files"])
-            refs["main"] = commit(files, refs["main"], b.get("message", "Remote change"))
-            return self.send(200, {"head": refs["main"]})
+            b = self.body(); br = b.get("branch", "main")
+            if br not in refs: refs[br] = refs[b.get("from", "main")]
+            files = head_files(br); files.update(b["files"])
+            refs[br] = commit(files, refs[br], b.get("message", "Remote change"))
+            return self.send(200, {"head": refs[br]})
         if not self.authed(): return
         rest = u.path.strip("/").split("/")[3:]
         b = self.body()
+        if rest == ["pulls"]:
+            if b["head"] not in refs or b["base"] not in refs: return self.send(422, {"message": "Validation Failed"})
+            if any(x["head"] == b["head"] and x["state"] == "open" for x in pulls): return self.send(422, {"message": "A pull request already exists"})
+            n = len(pulls) + 1; pulls.append({"number": n, "title": b["title"], "head": b["head"], "base": b["base"], "state": "open"})
+            return self.send(201, {"number": n})
+        if rest == ["merges"]:
+            r = merge(b["base"], b["head"], b.get("commit_message", "Merge"))
+            if r == "nothing": self.send_response(204); self.cors(); self.end_headers(); return
+            return self.send(409, {"message": "Merge conflict"}) if r == "clash" else self.send(201, {"sha": refs[b["base"]]})
         if rest == ["git", "blobs"]: return self.send(201, {"sha": put("blob", b["content"])})
         if rest == ["git", "trees"]:
             tree = dict(objs[b["base_tree"]][1])
@@ -112,6 +157,18 @@ class H(BaseHTTPRequestHandler):
             return self.send(201, {"sha": put("commit", {"tree": b["tree"], "parent": b["parents"][0], "message": b["message"], "time": time.time()})})
         if rest == ["git", "refs"]:
             refs[b["ref"].split("/")[-1]] = b["sha"]; return self.send(201, {"ref": b["ref"]})
+        self.send(404, {"message": "Not Found"})
+
+    def do_PUT(self):
+        if not self.authed(): return
+        rest = urlparse(self.path).path.strip("/").split("/")[3:]
+        if rest[0] == "pulls" and rest[2:] == ["merge"]:
+            pr = next((x for x in pulls if x["number"] == int(rest[1])), None)
+            if not pr or pr["state"] != "open": return self.send(404, {"message": "Not Found"})
+            self.body()
+            r = merge(pr["base"], pr["head"], "Merge pull request #%d" % pr["number"])
+            if r == "clash": return self.send(405, {"message": "Pull Request is not mergeable"})
+            pr["state"] = "merged"; return self.send(200, {"merged": True, "sha": refs[pr["base"]]})
         self.send(404, {"message": "Not Found"})
 
     def do_PATCH(self):

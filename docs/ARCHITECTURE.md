@@ -131,3 +131,14 @@ On Windows PowerShell, use `npx.cmd`.
 - **Git workspace** (`web/git.js`): GitHub repositories inside pocnote through the GitHub REST API and the user's own token: browse, edit, Pull, Commit & push (one commit via the Git data API), branches, clash handling, and "Run in a notebook" / "Save to repo".
 - **Fun modes** (`web/fun.js`): Corgi, Kitty and Crab modes, and Power level (sparks, combo counter, optional shake). Off by default.
 - Tests: `tests/auto_test.py`, `tests/cluster_test.py`, `tests/git_test.py` (with `tests/fake_github.py`), `tests/ai_test.py` (real model).
+
+## Added on 31 December 2026 (second part)
+
+- **One app everywhere.** The phone app (`app/`, Expo) is now a full-screen web view of `https://pocnote.pages.dev/app` (`app/src/components/Shell.tsx`), and the desktop app (`desktop/`, Tauri) loads `web/` directly with COOP/COEP headers. Both get every feature the day it ships. `web/shell.js` lets links to other sites open in the system browser and sends saved files to the phone's share sheet. The old native screens and `core/` were moved to `_to_delete/retired/` (not deleted).
+- **Debugger** (`web/pyworker.js` DEBUG, `web/pocnote.py` `_tracer`): click left of a line to set a breakpoint, then Debug (F5). The run pauses there and shows the line and the variables; Continue (F8), Step (F10), Stop (Shift+F5). In the browser the pause uses a SharedArrayBuffer (needs the isolation headers in `web/_headers`); on a machine it waits for a `dbg` message.
+- **Refactoring** (`web/pyworker.js` REFACTOR): "Rename a name everywhere" across all code cells (token-based, skips attributes and strings) and "Gather imports at the top", with one-step undo.
+- **Git on your machines** (`web/git.js` machine backend, `pocnote.py` `git_op`): repositories under `~/pocnote/repos` (or `POCNOTE_REPOS`) are listed under Repos → On your machines. They use the machine's own git and sign-in: clone, edit (saved on the machine), Commit & push, Pull, branches, merge (a clash is reported and undone), history, and Run tests (pytest, unittest or npm, streamed).
+- **Pull requests and merges on GitHub**: list open pull requests, open one from the current branch, merge it, and merge any branch into the current one.
+- **Other languages**: a cell that starts with `%%bash`, `%%node`, `%%ts`, `%%c`, `%%cpp`, `%%java`, `%%go`, `%%rust`, `%%r`, `%%ruby`, `%%julia`, `%%lua`, `%%perl`, `%%php`, `%%powershell` or `%%cmd` runs on a machine that has that language (each machine reports its languages). Highlighting loads per language.
+- **Command palette**: Ctrl+Shift+P or F1 (or ⋯ → Command palette) finds any action or notebook by a few letters.
+- Tests: `tests/ide_test.py` (debugger, refactoring, languages, palette, machine Git, pull requests; needs the isolated server on 8091), `tests/shell_test.py` (the app inside the phone and desktop shells).

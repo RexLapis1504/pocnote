@@ -22,6 +22,24 @@ import { makeFun } from './fun.js';
     }
     return scriptLoads.get(src);
   };
+  // Cells in other languages: a first line such as %%bash, %%node or %%cpp. They run on a machine with that language.
+  const LANG_ALIAS = { js: 'node', javascript: 'node', ts: 'node', typescript: 'node', 'c++': 'cpp', bat: 'cmd' };
+  const LANG_NAME = { node: 'Node.js', cpp: 'C++', c: 'C', go: 'Go', java: 'Java', rust: 'Rust', r: 'R', ruby: 'Ruby', perl: 'Perl', php: 'PHP', julia: 'Julia', lua: 'Lua', bash: 'Bash', sh: 'sh', zsh: 'zsh', powershell: 'PowerShell', pwsh: 'PowerShell', cmd: 'Windows cmd' };
+  const LANGS = new Set([...Object.keys(LANG_NAME), ...Object.keys(LANG_ALIAS)]);
+  const cellLang = (src) => { const m = /^\s*%%([\w+#-]+)[ \t]*(?:\n|$)/.exec(src || ''); const l = m && m[1].toLowerCase(); return l && LANGS.has(l) ? l : null; };
+  const CM = 'https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/';
+  const MODES = { bash: ['shell', 'shell'], sh: ['shell', 'shell'], zsh: ['shell', 'shell'], node: ['javascript', 'javascript'], js: ['javascript', 'javascript'], javascript: ['javascript', 'javascript'],
+    ts: ['javascript', 'text/typescript'], typescript: ['javascript', 'text/typescript'], c: ['clike', 'text/x-csrc'], cpp: ['clike', 'text/x-c++src'], 'c++': ['clike', 'text/x-c++src'], java: ['clike', 'text/x-java'],
+    go: ['go', 'go'], r: ['r', 'r'], ruby: ['ruby', 'ruby'], perl: ['perl', 'perl'], lua: ['lua', 'lua'], julia: ['julia', 'julia'], powershell: ['powershell', 'powershell'], pwsh: ['powershell', 'powershell'], rust: ['rust', 'rust'] };
+  const modeLoads = new Map();
+  function modeFor(src, onLoaded) { // the CodeMirror mode for a cell; loads it the first time and calls onLoaded
+    const l = cellLang(src); const m = l && MODES[l];
+    if (!m) return 'python';
+    if (CodeMirror.modes[m[0]]) return m[1];
+    if (!modeLoads.has(m[0])) modeLoads.set(m[0], (m[0] === 'rust' ? loadScript(`${CM}addon/mode/simple.min.js`) : Promise.resolve()).then(() => loadScript(`${CM}mode/${m[0]}/${m[0]}.min.js`)));
+    modeLoads.get(m[0]).then(onLoaded, () => {});
+    return 'text/plain';
+  }
   const fmtMs = (ms) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`);
   const stripAnsi = (s) => s.replace(/\x1b\[[0-9;]*m/g, '');
   const ago = (t) => {
@@ -39,6 +57,7 @@ import { makeFun } from './fun.js';
     up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
     down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg>',
     back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
+    bug: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="8" y="6" width="8" height="13" rx="4"/><path d="M12 10v9M4 13h4M16 13h4M5 7l3 2M19 7l-3 2M5 19l3-2M19 19l-3-2M10 4l1 2M14 4l-1 2"/></svg>',
   };
 
   // ---------- preferences (Customise) ----------
@@ -197,6 +216,7 @@ import { makeFun } from './fun.js';
     if ((m = h.match(/^n-([a-z0-9]+)-([a-z0-9]+)$/)) && findNotebook(findProject(m[1]), m[2])) return { view: 'notebook', pid: m[1], nid: m[2] };
     if ((m = h.match(/^p-([a-z0-9]+)$/)) && findProject(m[1])) return { view: 'project', pid: m[1] };
     if (h === 'repos') return { view: 'repos' };
+    if ((m = h.match(/^mrepo\/([a-z0-9]+)\/([\w.-]+)$/))) return { view: 'repo', aid: m[1], name: m[2] };
     if ((m = h.match(/^repo\/([\w.-]+)\/([\w.-]+)(?:@(.+))?$/))) return { view: 'repo', owner: m[1], name: m[2], branch: m[3] ? decodeURIComponent(m[3]) : '' };
     return { view: 'home' };
   }
@@ -318,10 +338,7 @@ import { makeFun } from './fun.js';
         ? { cell_type: 'code', id: c.id, metadata: {}, execution_count: null, outputs: [], source: lines(c.src) }
         : { cell_type: 'markdown', id: c.id, metadata: {}, source: lines(c.src) })) };
     try {
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([JSON.stringify(doc, null, 1)], { type: 'application/x-ipynb+json' }));
-      a.download = `${nb.name.replace(/[^\w\- ]+/g, '').trim() || 'notebook'}.ipynb`;
-      document.body.appendChild(a); a.click(); a.remove();
+      window.pnbSaveFile(`${nb.name.replace(/[^\w\- ]+/g, '').trim() || 'notebook'}.ipynb`, JSON.stringify(doc, null, 1), 'application/x-ipynb+json');
       toast('Notebook exported.');
     } catch { toast('This page cannot download files. Open the app from its own address to export.'); }
   }
@@ -340,6 +357,101 @@ import { makeFun } from './fun.js';
       toast(`Imported ${plural(cells.length, 'cell')}.`);
     } catch { toast('That file is not a notebook this app can read (.ipynb with code or text cells).'); }
   });
+
+  // ---------- command palette: every action, searchable (Ctrl+Shift+P or F1) ----------
+  function paletteItems() {
+    const items = []; const add = (label, act, group = '') => items.push({ label, act, group });
+    if (route.view === 'notebook') {
+      const { p, nb } = cur(); const c = openCell();
+      if (c && c.type === 'code') { add('Run this cell', () => runCell(c), 'Cell'); add('Debug this cell', () => runCell(c, { debug: true }), 'Cell'); }
+      add('Run all', runAll, 'Notebook'); add('Add a code cell', () => addCell('code'), 'Notebook'); add('Add a text cell', () => addCell('text'), 'Notebook');
+      add('Clear outputs', () => { nb.cells.forEach((k) => outputs.delete(k.id)); paintCells(); }, 'Notebook');
+      add('Rename a name everywhere', renameEverywhere, 'Refactor'); add('Gather imports at the top', tidyImports, 'Refactor');
+      if (lastRefactor) add('Undo the last refactor', () => lastRefactor(), 'Refactor');
+      add('Restart Python', () => restartRuntime(), 'Notebook'); add('Export .ipynb', () => exportNotebook(nb), 'Notebook');
+      add('Rename notebook', async () => { const n = await ask('Rename notebook', nb.name); if (n) { nb.name = n; touch(p, nb); $('title').textContent = n; } }, 'Notebook');
+      if (nb.repo) add(`Save to repo (${nb.repo.path})`, () => saveToRepo(nb), 'Git');
+    }
+    if (route.view === 'repo') {
+      for (const [id, label] of [['gPull', 'Pull'], ['gPush', 'Commit and push'], ['gTest', 'Run tests'], ['gBranch', 'Switch branch']]) {
+        const b = $(id); if (b && !b.disabled) add(label, () => b.click(), 'Git');
+      }
+    }
+    add('Where code runs (machines, GPUs, the pool)', openCompute, 'Go to');
+    add('Notebooks', () => go(''), 'Go to'); add('Repos', () => go('repos'), 'Go to');
+    add('Switch the theme', () => $('themeBtn').click(), 'Settings'); add('Customise', openCustomise, 'Settings');
+    if (DEVICE !== 'phone') add('Keyboard shortcuts', openShortcuts, 'Settings');
+    for (const pj of data.projects) for (const n of pj.notebooks) add(`Open ${n.name}`, () => go(`n-${pj.id}-${n.id}`), pj.name);
+    return items;
+  }
+  function openPalette() {
+    commitEditor();
+    const items = paletteItems(); let sel = 0; let shown = items;
+    const score = (label, q) => { // all typed letters in order; earlier and word-start matches rank higher
+      if (!q) return 1; const l = label.toLowerCase(); let i = 0; let sc = 0;
+      for (const ch of q) { const j = l.indexOf(ch, i); if (j < 0) return 0; sc += j === i ? 3 : (j === 0 || l[j - 1] === ' ') ? 2 : 1; i = j + 1; }
+      return sc + (l.startsWith(q) ? 10 : 0);
+    };
+    openSheet(`<div class="palette"><input id="palIn" placeholder="Type a command or a notebook name" aria-label="Command" autocomplete="off" spellcheck="false"><div id="palList" role="listbox"></div></div>`, (host) => {
+      const inp = host.querySelector('#palIn'); const list = host.querySelector('#palList');
+      const paint = () => {
+        const q = inp.value.trim().toLowerCase();
+        shown = items.map((it) => ({ it, sc: score(it.label, q) })).filter((x) => x.sc > 0).sort((a, b) => b.sc - a.sc).slice(0, 40).map((x) => x.it);
+        sel = Math.min(sel, Math.max(0, shown.length - 1));
+        list.innerHTML = shown.length ? shown.map((it, i) => `<button role="option" data-i="${i}" aria-selected="${i === sel}"><span>${esc(it.label)}</span><small>${esc(it.group)}</small></button>`).join('') : '<p class="dim">Nothing matches.</p>';
+        const on = list.querySelector('[aria-selected=true]'); if (on) on.scrollIntoView({ block: 'nearest' });
+      };
+      const run = (i) => { const it = shown[i]; if (!it) return; closeSheet(); setTimeout(() => it.act(), 0); };
+      inp.oninput = () => { sel = 0; paint(); };
+      inp.onkeydown = (e) => {
+        if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(shown.length - 1, sel + 1); paint(); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, sel - 1); paint(); }
+        else if (e.key === 'Enter') { e.preventDefault(); run(sel); }
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSheet(); }
+      };
+      list.onclick = (e) => { const b = e.target.closest('[data-i]'); if (b) run(Number(b.dataset.i)); };
+      paint(); inp.focus(); setTimeout(() => inp.focus(), 30);
+    }, true);
+  }
+  document.addEventListener('keydown', (e) => {
+    if ((e.key === 'P' || e.key === 'p') && (e.ctrlKey || e.metaKey) && e.shiftKey) { e.preventDefault(); e.stopPropagation(); openPalette(); }
+    else if (e.key === 'F1') { e.preventDefault(); openPalette(); }
+  }, true);
+
+  // ---------- refactoring across the notebook's code cells ----------
+  let lastRefactor = null;
+  function applyRefactor(codes, sources, note) {
+    const { p, nb } = cur(); const before = codes.map((c) => c.src);
+    commitEditor(); edCell = null;
+    codes.forEach((c, i) => { c.src = sources[i]; outputs.delete(c.id); });
+    touch(p, nb); paintCells(false);
+    lastRefactor = () => { codes.forEach((c, i) => { c.src = before[i]; }); edCell = null; touch(p, nb); paintCells(false); lastRefactor = null; toast('Refactor undone.'); };
+    toast(note, 6000);
+  }
+  async function renameEverywhere() {
+    commitEditor();
+    const codes = cur().nb.cells.filter((c) => c.type === 'code');
+    let guess = '';
+    if (ed) { const w = ed.findWordAt(ed.getCursor()); guess = ed.getRange(w.anchor, w.head).trim(); if (!/^[A-Za-z_]\w*$/.test(guess)) guess = ''; }
+    const old = await ask('Rename a name everywhere', guess, 'Next', 'Name to rename'); if (!old) return;
+    const nw = await ask(`Rename ${old} to`, old, 'Rename', 'New name'); if (!nw || nw === old) return;
+    const r = await workerCall('refactor', { op: 'rename', sources: codes.map((c) => c.src), old, new: nw });
+    if (!r) { toast('Python is still loading. Try again in a moment.'); return; }
+    if (r.error) { toast(r.error, 5000); return; }
+    if (!r.count) { toast(`${old} is not used in this notebook.`); return; }
+    applyRefactor(codes, r.sources, `Renamed ${old} to ${nw} in ${plural(r.count, 'place')}. Run the cells again so Python knows the new name.`);
+  }
+  async function tidyImports() {
+    commitEditor();
+    const codes = cur().nb.cells.filter((c) => c.type === 'code');
+    if (!codes.length) return;
+    const r = await workerCall('refactor', { op: 'tidy', sources: codes.map((c) => c.src) });
+    if (!r) { toast('Python is still loading. Try again in a moment.'); return; }
+    if (r.error) { toast(r.error, 5000); return; }
+    if (!r.count) { toast('There are no imports to gather.'); return; }
+    const out = r.sources.slice(); out[0] = `${r.imports}\n\n${out[0]}`.replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '\n');
+    applyRefactor(codes, out.map((x) => x.replace(/\s+$/, '')), `Gathered ${plural(r.unique, 'import')} into the first code cell${r.count > r.unique ? `, removing ${r.count - r.unique} repeated` : ''}.`);
+  }
 
   // ---------- Git: GitHub repos inside pocnote ----------
   function openAsNotebook(link, text) {
@@ -364,12 +476,26 @@ import { makeFun } from './fun.js';
   }
   async function saveToRepo(nb) {
     commitEditor();
+    if (nb.repo.aid) {
+      try { await git.saveFromNotebook(nb.repo, notebookToFile(nb)); } catch (err) { toast(friendly(err), 6000); return; }
+      toast(`Saved to ${nb.repo.path} on ${nb.repo.owner}. Commit & push from the repo.`, 5000); go(`mrepo/${nb.repo.aid}/${nb.repo.name}`); return;
+    }
     if (!prefs.ghToken) { toast('Connect GitHub under Repos first.'); return; }
     await git.saveFromNotebook(nb.repo, notebookToFile(nb));
     toast(`Saved to ${nb.repo.path} in your changes. Push it from the repo.`, 5000);
     go(`repo/${nb.repo.owner}/${nb.repo.name}@${nb.repo.branch}`);
   }
-  const git = makeGit({ tabs: (on) => homeTabs(on), $, esc, toast, ask, confirmDlg, setTop, actions, go, store, prefs, savePrefs, showPop, loadScript, ICON, DEVICE, fmtAgo: ago, openAsNotebook });
+  const machineGit = (aid, op, args = {}) => pcCall({ t: 'git', op, ...args }, aid, 45 * 60e3).then((r) => {
+    if (!r) throw new Error('The machine did not answer. Check that pocnote is still running there.');
+    if (!r.ok) throw new Error(r.error || 'Git did not work on that machine.');
+    return r.data;
+  });
+  const machineTests = (aid, repo, onOut) => new Promise((resolve) => {
+    const id = uid(); pc.pending.set(`${id}:t`, { aid, out: onOut, finish: resolve });
+    pc.pending.set(id, { aid, finish: (r) => { if (r && r.ok === false) { onOut({ text: r.error || 'Could not start the tests.' }); pc.pending.delete(`${id}:t`); resolve(false); } } });
+    try { pc.ws.send(JSON.stringify({ t: 'git', op: 'test', repo, id, to: aid })); } catch { resolve(false); }
+  });
+  const git = makeGit({ tabs: (on) => homeTabs(on), machines: () => onlineMachines(), machineGit, machineTests, openSheet, closeSheet, $, esc, toast, ask, confirmDlg, setTop, actions, go, store, prefs, savePrefs, showPop, loadScript, ICON, DEVICE, fmtAgo: ago, openAsNotebook });
 
   // ---------- notebook ----------
   function renderNotebook() {
@@ -382,9 +508,11 @@ import { makeFun } from './fun.js';
       { label: openId ? 'Run' : 'Run all', icon: ICON.play, primary: true, act: () => (openId ? runOpen() : runAll()) },
     ]);
     $('menuBtn').onclick = (e) => showPop(e.currentTarget, [
-      { label: 'Run all', act: runAll }, { label: 'Clear outputs', act: () => { nb.cells.forEach((c) => outputs.delete(c.id)); paintCells(); } },
+      { label: 'Command palette', act: openPalette }, { label: 'Run all', act: runAll }, { label: 'Clear outputs', act: () => { nb.cells.forEach((c) => outputs.delete(c.id)); paintCells(); } },
       { label: 'Where code runs', act: openCompute }, { sep: true },
-      ...(nb.repo ? [{ label: `Save to repo (${nb.repo.path})`, act: () => saveToRepo(nb) }, { label: 'Open the repo', act: () => go(`repo/${nb.repo.owner}/${nb.repo.name}@${nb.repo.branch}`) }, { sep: true }] : []),
+      ...(nb.repo ? [{ label: `Save to repo (${nb.repo.path})`, act: () => saveToRepo(nb) }, { label: 'Open the repo', act: () => go(nb.repo.aid ? `mrepo/${nb.repo.aid}/${nb.repo.name}` : `repo/${nb.repo.owner}/${nb.repo.name}@${nb.repo.branch}`) }, { sep: true }] : []),
+      { label: 'Rename a name everywhere', act: renameEverywhere }, { label: 'Gather imports at the top', act: tidyImports },
+      ...(lastRefactor ? [{ label: 'Undo the last refactor', act: () => lastRefactor() }] : []), { sep: true },
       { label: 'Rename notebook', act: async () => { const n = await ask('Rename notebook', nb.name); if (n) { nb.name = n; touch(p, nb); $('title').textContent = n; } } },
       { label: 'Export .ipynb', act: () => exportNotebook(nb) }, { label: 'Customise', act: openCustomise },
       ...(DEVICE === 'phone' ? [] : [{ label: 'Keyboard shortcuts', act: openShortcuts }]),
@@ -444,10 +572,10 @@ import { makeFun } from './fun.js';
     if (c.type === 'code') el.insertAdjacentHTML('beforeend', `<button class="gut" data-run aria-label="Run this cell" title="Run this cell"><span class="n">${o0 && o0.n ? o0.n : ''}</span>${ICON.play}</button>`);
     if (c.id === openId) {
       const where = c.type === 'code' ? `Runs ${onRT(target(c))}${c.target ? ' (this cell only)' : ''}` : 'Text, formatted with Markdown';
-      el.insertAdjacentHTML('beforeend', `<div class="tools"><span class="seg" role="group" aria-label="Cell type"><button data-type="code" aria-pressed="${c.type === 'code'}">Code</button><button data-type="text" aria-pressed="${c.type === 'text'}">Text</button></span><span class="where">${esc(where)}</span>${c.type === 'code' ? `<button class="aibtn" data-ai title="Write, explain or fix this cell with AI">${ICON.spark}AI</button>` : ''}<button class="icon" data-cellmenu aria-label="Cell options">${ICON.dots}</button></div><div class="ed"></div>`);
+      el.insertAdjacentHTML('beforeend', `<div class="tools"><span class="seg" role="group" aria-label="Cell type"><button data-type="code" aria-pressed="${c.type === 'code'}">Code</button><button data-type="text" aria-pressed="${c.type === 'text'}">Text</button></span><span class="where">${esc(where)}</span>${c.type === 'code' ? `<button class="aibtn dbgbtn" data-debug title="Debug (F5): run and pause at breakpoints. Click left of a line to set one.">${ICON.bug}Debug</button><button class="aibtn" data-ai title="Write, explain or fix this cell with AI">${ICON.spark}AI</button>` : ''}<button class="icon" data-cellmenu aria-label="Cell options">${ICON.dots}</button></div><div class="ed"></div>`);
     } else if (c.type === 'code') {
       const pre = document.createElement('pre'); pre.className = 'code cm-s-pnb'; pre.dataset.ph = 'Empty code cell';
-      if (c.src) CodeMirror.runMode(c.src, 'python', pre);
+      if (c.src) CodeMirror.runMode(c.src, modeFor(c.src, () => paintCells(false)), pre);
       el.appendChild(pre);
       if (c.target && c.target !== (cur().nb.runtime || 'auto')) el.insertAdjacentHTML('afterbegin', `<span class="tag" title="This cell runs ${esc(onRT(c.target))}"><i class="dot" data-s="${c.target === 'pc' ? pc.state : c.target === 'phone' || c.target === 'auto' ? phoneState : cloudState(c.target)}"></i>${RT[c.target]}</span>`);
     } else {
@@ -461,6 +589,7 @@ import { makeFun } from './fun.js';
       if (t && t.dataset.type) { setType(c, t.dataset.type); return; }
       if (t && t.hasAttribute('data-cellmenu')) { cellMenu(c, t); return; }
       if (t && t.hasAttribute('data-ai')) { openAI(); return; }
+      if (t && t.hasAttribute('data-debug')) { commitEditor(); runCell(c, { debug: true }); return; }
       if (t && t.hasAttribute('data-run')) { e.stopPropagation(); if (c.id === openId) commitEditor(); runCell(c); return; }
       if (c.id !== openId && !e.target.closest('a')) openCellById(c.id);
     });
@@ -471,16 +600,26 @@ import { makeFun } from './fun.js';
     const c = openCell(); const host = document.querySelector('.cell.open .ed'); if (!c || !host) return;
     edCell = c;
     ed = CodeMirror(host, {
-      value: c.src, mode: c.type === 'code' ? 'python' : null, theme: 'pnb', indentUnit: 4, tabSize: 4,
+      value: c.src, mode: c.type === 'code' ? modeFor(c.src, () => ed && edCell === c && ed.setOption('mode', modeFor(c.src))) : null, theme: 'pnb', indentUnit: 4, tabSize: 4,
       lineWrapping: prefs.wrap, lineNumbers: prefs.lineNumbers && c.type === 'code', viewportMargin: Infinity,
       inputStyle: 'contenteditable', autocapitalize: c.type === 'text', autocorrect: c.type === 'text', spellcheck: c.type === 'text',
       keyMap: prefs.keymap === 'vim' && CodeMirror.Vim ? 'vim' : 'default', extraKeys: editorKeys(),
       autoCloseBrackets: prefs.closeBrackets && c.type === 'code' ? '()[]{}\'\'""' : false,
+      gutters: c.type === 'code' ? ['pnb-bp'] : [],
     });
+    if (c.type === 'code') {
+      paintBreakpoints(ed, c);
+      ed.on('gutterClick', (cm, line) => {
+        const ln = line + 1; const set = new Set(c.bps || []);
+        if (set.has(ln)) set.delete(ln); else set.add(ln);
+        c.bps = [...set].sort((a, b) => a - b); touch(cur().p, cur().nb); paintBreakpoints(cm, c);
+      });
+    }
     watchFocus(ed); fun.attach(ed);
     if (prefs.keymap === 'vim' && !CodeMirror.Vim) loadVim().then(() => { if (ed) ed.setOption('keyMap', 'vim'); }).catch((err) => toast(friendly(err), 6000));
     ed.on('change', (cm, ch) => {
       c.src = ed.getValue(); touch(cur().p, cur().nb); aiSug = null;
+      if (c.type === 'code' && ch.from.line === 0) { const md = modeFor(c.src, () => ed && edCell === c && ed.setOption('mode', modeFor(c.src))); if (ed.getOption('mode') !== md) ed.setOption('mode', md); }
       if (ch.origin === '+input' || ch.origin === '+delete') refreshSoon(); else { closeComp(); paint(); }
     });
     ed.on('cursorActivity', () => {
@@ -563,8 +702,10 @@ import { makeFun } from './fun.js';
     commitEditor();
     for (const c of cur().nb.cells) if (c.type === 'code' && c.src.trim()) { const ok = await runCell(c); if (!ok) break; }
   }
-  async function runCell(c) {
+  async function runCell(c, opts = {}) {
     if (running.has(c.id)) { toast('This cell is still running.'); return false; }
+    const debug = opts.debug ? { bps: (c.bps || []).slice() } : null;
+    if (debug) dbg.cell = c;
     const where = target(c);
     outputs.set(c.id, { items: [], meta: '', n: ++execSeq }); running.add(c.id);
     const el = document.querySelector(`.cell[data-id="${c.id}"]`); if (el) { el.classList.add('running'); el.classList.remove('failed'); const n = el.querySelector('.gut .n'); if (n) n.textContent = '·'; paintOut(outEl(c.id), c.id); }
@@ -572,20 +713,55 @@ import { makeFun } from './fun.js';
     const t0 = performance.now(); let ok = false; const extra = {};
     const show = (m) => { outputs.get(c.id).meta = m; const el2 = outEl(c.id); if (el2) paintOut(el2, c.id); };
     try {
+      if (debug && (where === 'colab' || where === 'kaggle')) throw new Error('The debugger works in the browser and on your machines, not on Kaggle or Colab.');
       if (where === 'colab') ok = await runColab(c, out, show);
       else if (where === 'kaggle') ok = await runKaggle(c, out, show);
       else if (where === 'phone') {
+        if (cellLang(c.src)) throw new Error(`%%${cellLang(c.src)} cells run on one of your machines. Choose Auto or My machines for this notebook.`);
         await phoneWait(show);
-        const r = await runPhone(c.src, out, show); ok = r.ok; extra.pkgMs = Math.round(r.pkgMs || 0);
-      } else ok = await runAuto(c, out, show, extra, where === 'pc' ? 'pc' : null);
+        const r = await runPhone(c.src, out, show, debug); ok = r.ok; extra.pkgMs = Math.round(r.pkgMs || 0);
+      } else ok = await runAuto(c, out, show, extra, where === 'pc' ? 'pc' : null, debug);
     } catch (err) { show(''); out({ kind: 'error', text: friendly(err) }); }
     const ms = performance.now() - t0;
-    running.delete(c.id);
+    running.delete(c.id); if (debug) hidePaused();
     const placeWord = extra.where === 'pc' ? `on ${extra.host}` : extra.where === 'phone' ? onRT('phone') : extra.where === 'kaggle' ? 'on Kaggle' : onRT(where);
     const o = outputs.get(c.id); o.ok = ok; o.meta = `${ok ? '' : 'Failed, '}${fmtMs(ms)} ${placeWord}${extra.pkgMs > 300 ? `, incl. ${fmtMs(extra.pkgMs)} loading packages` : ''}${extra.why ? ` · Auto: ${extra.why}` : ''}`;
     const cel = document.querySelector(`.cell[data-id="${c.id}"]`); if (cel) { cel.classList.remove('running'); cel.classList.toggle('failed', !ok); const n = cel.querySelector('.gut .n'); if (n) n.textContent = o.n; paintOut(outEl(c.id), c.id); }
     logRun({ target: extra.where || where, ok, ms: Math.round(ms), pkgMs: extra.pkgMs, why: extra.why, codeChars: c.src.length, codeLines: c.src.split('\n').length, outChars });
     return ok;
+  }
+
+  // ---------- debugger: breakpoints, pause, variables, Continue / Step / Stop ----------
+  const dbg = { shared: null, cell: null, now: null, mark: null };
+  function showPaused(p) {
+    dbg.now = p; const c = dbg.cell;
+    if (dbg.mark && ed) { try { ed.removeLineClass(dbg.mark, 'background', 'dbg-line'); } catch { /* gone */ } }
+    dbg.mark = null;
+    if (ed && c && edCell === c) { dbg.mark = ed.addLineClass(p.line - 1, 'background', 'dbg-line'); ed.scrollIntoView({ line: p.line - 1, ch: 0 }, 80); }
+    const code = c ? (c.src.split('\n')[p.line - 1] || '') : '';
+    let bar = $('dbgBar');
+    if (!bar) { bar = document.createElement('div'); bar.id = 'dbgBar'; bar.className = 'dbgbar'; document.body.appendChild(bar); }
+    bar.innerHTML = `<div class="dbgh"><b>Paused at line ${p.line}</b>${p.where && p.where !== '<module>' ? ` in ${esc(p.where)}()` : ''}${p.host ? ` · on ${esc(p.host)}` : ''}<span class="grow"></span>
+        <button class="btn sm primary" data-d="1" title="Continue (F8)">Continue</button><button class="btn sm" data-d="2" title="Step to the next line (F10)">Step</button><button class="btn sm" data-d="3" title="Stop (Shift+F5)">Stop</button></div>
+      <pre class="dbgline">${esc(code.trim())}</pre>
+      ${(p.vars || []).length ? `<table class="dbgvars">${p.vars.map(([k, t, r]) => `<tr><th>${esc(k)}</th><td class="dim">${esc(t)}</td><td>${esc(r)}</td></tr>`).join('')}</table>` : '<p class="dim">No variables yet.</p>'}`;
+    bar.hidden = false;
+    bar.onclick = (e) => { const b = e.target.closest('[data-d]'); if (b) resume(Number(b.dataset.d)); };
+  }
+  function resume(cmd) {
+    const p = dbg.now; if (!p) return; dbg.now = null;
+    const bar = $('dbgBar'); if (bar) bar.hidden = true;
+    if (dbg.mark && ed) { try { ed.removeLineClass(dbg.mark, 'background', 'dbg-line'); } catch { /* gone */ } dbg.mark = null; }
+    p.send(cmd);
+  }
+  function hidePaused() { dbg.now = null; const bar = $('dbgBar'); if (bar) bar.hidden = true; if (dbg.mark && ed) { try { ed.removeLineClass(dbg.mark, 'background', 'dbg-line'); } catch { /* gone */ } dbg.mark = null; } }
+  document.addEventListener('keydown', (e) => {
+    if (!dbg.now) return;
+    if (e.key === 'F8') { e.preventDefault(); resume(1); } else if (e.key === 'F10') { e.preventDefault(); resume(2); } else if (e.key === 'F5' && e.shiftKey) { e.preventDefault(); resume(3); }
+  });
+  function paintBreakpoints(cm, c) {
+    cm.clearGutter('pnb-bp');
+    for (const ln of c.bps || []) { if (ln - 1 < cm.lineCount()) { const d = document.createElement('span'); d.className = 'bpdot'; d.title = 'Breakpoint'; cm.setGutterMarker(ln - 1, 'pnb-bp', d); } }
   }
 
   // ---------- the pool: pocnote.map spreads parts over every CPU core of every online machine ----------
@@ -731,18 +907,33 @@ import { makeFun } from './fun.js';
     const got = await workerCall('import', { vals, defs, check }, 120000);
     for (const n of (got && got.ok) || []) pl.home.set(n, 'phone'); // the browser has a copy now; the rest stays on the machine
   }
-  async function runAuto(c, out, show, extra, force) {
+  async function runLang(c, lang, out, show, extra, debug) {
+    const tool = LANG_ALIAS[lang] || lang; const name = LANG_NAME[tool] || lang;
+    if (debug) throw new Error('The debugger works on Python cells. Run this cell instead.');
+    if (!onlineMachines().length && (prefs.pcCode || pc.machines.size)) { show('Connecting to your machines…'); await pcReady(); show(''); }
+    const ms = onlineMachines();
+    if (!ms.length) throw new Error(`%%${lang} cells run on one of your machines, with ${name} installed there. Add a machine under Where code runs.`);
+    const old = ms.filter((m) => !m.langs);
+    const fit = ms.filter((m) => (m.langs || []).includes(tool));
+    if (!fit.length) throw new Error(old.length ? `Update pocnote on ${old.map((m) => m.host).join(', ')} (run the join command again) so it can run %%${lang} cells.` : `None of your machines has ${name} installed (${ms.map((m) => m.host).join(', ')}).`);
+    const m = bestOf(fit); extra.where = 'pc'; extra.host = m.host; extra.why = `a ${name} cell`;
+    runningOn.set(c.id, m.aid);
+    try { return await runPc(c.src, out, m.aid); } finally { runningOn.delete(c.id); }
+  }
+  async function runAuto(c, out, show, extra, force, debug) {
+    const lang = cellLang(c.src);
+    if (lang) return runLang(c, lang, out, show, extra, debug);
     const pl = placeOf(cur().nb);
     if (pl.sync) { show('Bringing variables back…'); await pl.sync; show(''); }
     const a = await analyze(c.src); a.code = c.src;
     const note = (t) => out({ kind: 'note', text: t });
-    if (a.ok === false) { await phoneWait(show); extra.where = 'phone'; const r = await runPhone(c.src, out, show); return r.ok; } // a syntax error: show it from Python
+    if (a.ok === false) { await phoneWait(show); extra.where = 'phone'; const r = await runPhone(c.src, out, show, debug); return r.ok; } // a syntax error: show it from Python
     let d = decide(c, a, pl, force);
     if (d.kind === 'none') throw new Error(`This cell can't run here: ${d.why}. Add a machine under Where code runs (a GPU machine for GPU work), and Auto will send it there.`);
     if (d.kind === 'phone') {
       await phoneWait(show);
       const items = []; const tee = (o) => { items.push(o); out(o); };
-      const t0 = performance.now(); const r = await runPhone(c.src, tee, show);
+      const t0 = performance.now(); const r = await runPhone(c.src, tee, show, debug);
       pl.hist.set(c.id, { where: 'phone', ms: performance.now() - t0 });
       extra.pkgMs = Math.round(r.pkgMs || 0); extra.where = 'phone';
       if (r.ok) { noteRun(pl, a, 'phone'); return true; }
@@ -765,7 +956,7 @@ import { makeFun } from './fun.js';
     await moveTo(m.aid, a, pl, note);
     show('');
     runningOn.set(c.id, m.aid); machineShow.set(m.aid, show);
-    const t0 = performance.now(); const ok = await runPc(c.src, out, m.aid);
+    const t0 = performance.now(); const ok = await runPc(c.src, out, m.aid, debug);
     runningOn.delete(c.id); machineShow.delete(m.aid); pl.hist.set(c.id, { where: m.aid, ms: performance.now() - t0 });
     if (ok) { // the cell is done; its variables come back in the background, and the next cell waits for them
       noteRun(pl, a, m.aid);
@@ -795,7 +986,8 @@ import { makeFun } from './fun.js';
   const OFFLINE = 'Your machines are offline. Run the pocnote command on one of them again.';
   const GB = (b) => (b ? `${Math.round(b / 1e9)} GB` : '');
   const gpuName = (m) => (m.gpus && m.gpus.length ? m.gpus.map((g) => g.name.replace(/^NVIDIA (GeForce )?/, '')).join(', ') : '');
-  const machineLine = (m) => [gpuName(m) ? `GPU: ${gpuName(m)}` : 'No GPU', m.cpus ? `${m.cpus} CPUs` : '', GB(m.ram), (m.mods || []).includes('torch') ? 'PyTorch' : ''].filter(Boolean).join(' · ');
+  const machineLine = (m) => [gpuName(m) ? `GPU: ${gpuName(m)}` : 'No GPU', m.cpus ? `${m.cpus} CPUs` : '', GB(m.ram), (m.mods || []).includes('torch') ? 'PyTorch' : '',
+    (m.langs || []).filter((l) => !['sh', 'cmd', 'bash', 'zsh', 'pwsh', 'powershell'].includes(l)).map((l) => LANG_NAME[l] || l).join(', ')].filter(Boolean).join(' · ');
   const machinesNote = () => { const on = onlineMachines(); return on.length === 1 ? `Connected to ${on[0].host}` : `${on.length} machines connected`; };
   function setPc(state, note) { pc.state = state; if (note) pc.note = note; paintRuntime(); }
   function failPending(text, aid) {
@@ -845,6 +1037,7 @@ import { makeFun } from './fun.js';
       else machineGone(aid);
     } else if (m.t === 'hello') {
       pc.machines.set(aid, { ...m, aid, online: true }); pc.online = true; setPc('ready', machinesNote()); paintAiAvail(); syncSlots();
+      if (route.view === 'repos' && typeof git !== 'undefined') git.refreshMachines();
       pc.waiters.splice(0).forEach((w) => w(true));
       paintCompute();
     } else if (m.t === 'out' && h && h.out) {
@@ -853,7 +1046,8 @@ import { makeFun } from './fun.js';
       else if (m.kind === 'result') h.out({ kind: 'result', text: m.text });
       else if (m.kind === 'error') h.out({ kind: 'error', text: stripAnsi(m.text) });
     } else if (m.t === 'done' && h) { pc.pending.delete(m.id); h.finish(!!m.ok); }
-    else if ((m.t === 'complete' || m.t === 'llm' || m.t === 'put' || m.t === 'take' || m.t === 'taskdone') && h) { pc.pending.delete(m.id); h.finish(m); }
+    else if ((m.t === 'complete' || m.t === 'llm' || m.t === 'put' || m.t === 'take' || m.t === 'taskdone' || m.t === 'gitres') && h) { pc.pending.delete(m.id); h.finish(m); }
+    else if (m.t === 'paused') showPaused({ ...m, host: (pc.machines.get(aid) || {}).host, send: (cmd) => pcSend({ t: 'dbg', cmd: ['', 'continue', 'step', 'stop'][cmd] }, null, aid) });
     else if (m.t === 'map') { // a cell running on a machine called pocnote.map
       const show = machineShow.get(aid) || (() => {});
       clusterRun(m, show).then((r) => pcSend({ t: 'mapres', id: m.id, ...r }, null, aid));
@@ -880,7 +1074,7 @@ import { makeFun } from './fun.js';
     const id = pcSend(msg, { finish: (m) => { clearTimeout(t); resolve(m || null); } }, aid);
     const t = setTimeout(() => { pc.pending.delete(id); resolve(null); }, ms);
   });
-  const runPc = (code, out, aid) => new Promise((resolve) => { pcSend({ t: 'run', code }, { out, finish: resolve }, aid); });
+  const runPc = (code, out, aid, debug) => new Promise((resolve) => { pcSend({ t: 'run', code, ...(debug ? { debug } : {}) }, { out, finish: resolve }, aid); });
   // A workspace: a code plus a key. Every machine started with the join command joins it.
   const WS_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
   const KEY_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -1119,12 +1313,15 @@ def __pikko_figs():
   function startWorker() {
     phoneReady = false; phoneState = 'busy'; phoneInfo = 'Loading Python…'; paintRuntime();
     try { worker = new Worker('pyworker.js'); } catch (err) { phoneState = 'error'; phoneInfo = String(err); paintRuntime(); return; }
+    dbg.shared = null;
+    if (self.crossOriginIsolated && typeof SharedArrayBuffer === 'function') { dbg.shared = new Int32Array(new SharedArrayBuffer(4)); worker.postMessage({ type: 'dbgbuf', buf: dbg.shared.buffer }); }
     worker.onmessage = (e) => {
       const m = e.data; const run = phoneRuns.get(m.id);
       if (m.type === 'ready') { syncSlots(); phoneReady = true; phoneState = 'ready'; phoneInfo = `Python ${m.python} (Pyodide ${m.version}), running in this browser`; paintRuntime(); }
       else if (m.type === 'failed') { phoneState = 'error'; phoneInfo = `Could not load: ${m.text}`; paintRuntime(); }
       else if (m.type === 'completions') { const f = compWaits.get(m.id); if (f) f(m.items.map(([name, kind]) => ({ name, kind }))); }
       else if (m.type === 'reply') { const f = workerWaits.get(m.id); if (f) { workerWaits.delete(m.id); f(m.res); } }
+      else if (m.type === 'paused') showPaused({ ...m, send: (cmd) => { Atomics.store(dbg.shared, 0, cmd); Atomics.notify(dbg.shared, 0); } });
       else if (m.type === 'map') { const r0 = phoneRuns.get(m.run); clusterRun(m, (r0 && r0.show) || (() => {})).then((res) => worker.postMessage({ type: 'mapres', id: m.id, res })); }
       else if (!run) return;
       else if (m.type === 'stream') run.out({ kind: 'stream', name: m.name, text: m.text });
@@ -1134,8 +1331,9 @@ def __pikko_figs():
       else if (m.type === 'done') { phoneRuns.delete(m.id); run.resolve(m); }
     };
   }
-  const runPhone = (code, out, show) => new Promise((resolve) => {
-    const id = uid(); phoneRuns.set(id, { out, resolve, show }); worker.postMessage({ type: 'run', id, code });
+  const runPhone = (code, out, show, debug) => new Promise((resolve) => {
+    if (debug && !dbg.shared) throw new Error('This browser cannot pause Python. Use a recent Chrome, Edge, Firefox or Safari, or debug on one of your machines.');
+    const id = uid(); phoneRuns.set(id, { out, resolve, show }); worker.postMessage({ type: 'run', id, code, ...(debug ? { debug } : {}) });
   });
 
   // ---------- runtime chip + compute sheet ----------
@@ -1244,7 +1442,7 @@ def __pikko_figs():
     q('#cCode')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') pair(); });
     q('#cCopyCmd')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(joinCmd()); toast('Copied. Paste it into a terminal on the machine. It shows up here when it joins.'); } catch { toast('The browser blocked copying. Select the command and copy it.'); } });
     const ex = q('#poolEx'); if (ex) CodeMirror.runMode('import pocnote\n\ndef work(x):\n    return sum(i * i for i in range(x))\n\nresults = await pocnote.map(work, range(10_000))', 'python', ex);
-    const saveFile = (name, text) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); };
+    const saveFile = (name, text) => window.pnbSaveFile(name, text);
     const inner = () => `-c "import urllib.request as u;exec(u.urlopen(u.Request('${location.origin}/pocnote.py',None,{'User-Agent':'pocnote'})).read())" ${prefs.pcCode}.${prefs.wsKey}`;
     q('#cLabWin')?.addEventListener('click', () => { saveFile('pocnote-lab.cmd', `@echo off\r\ntitle pocnote\r\nset PY=python\r\nwhere python >nul 2>nul || set PY=py\r\n%PY% ${inner()}\r\npause\r\n`); toast('Saved pocnote-lab.cmd. Double-click it on each lab PC.'); });
     q('#cLabNix')?.addEventListener('click', () => { saveFile('pocnote-lab.sh', `#!/bin/sh\n# Run with: sh pocnote-lab.sh\nPY=$(command -v python3 || command -v python)\nexec "$PY" ${inner()}\n`); toast('Saved pocnote-lab.sh. Run it with: sh pocnote-lab.sh'); });
@@ -1393,7 +1591,7 @@ def __pikko_figs():
       'Shift-Tab': (cm) => cm.execCommand('indentLess'),
       'Ctrl-Enter': () => runOpen(), 'Cmd-Enter': () => runOpen(),
       'Shift-Enter': () => runAndNext(), 'Alt-Enter': () => runAndInsert(),
-      'Ctrl-Space': () => askAI(), 'Alt-]': () => (compOpen() ? nextComp() : aiSug ? next() : CodeMirror.Pass), 'Alt-Right': pass(acceptToken), 'Ctrl-J': () => refresh(),
+      'Ctrl-Space': () => askAI(), F5: () => { const c = openCell(); if (c && c.type === 'code') { commitEditor(); runCell(c, { debug: true }); } }, 'Alt-]': () => (compOpen() ? nextComp() : aiSug ? next() : CodeMirror.Pass), 'Alt-Right': pass(acceptToken), 'Ctrl-J': () => refresh(),
       'Ctrl-/': (cm) => cm.toggleComment && cm.toggleComment(), 'Cmd-/': (cm) => cm.toggleComment && cm.toggleComment(),
     };
     if (prefs.keymap === 'vim') k['Shift-Esc'] = () => commandMode(); else k.Esc = () => escapeKey();

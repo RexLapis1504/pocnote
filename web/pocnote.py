@@ -15,7 +15,7 @@ Press Ctrl+C to stop. Run with --new for a new pairing code.
 import base64, json, os, platform, queue, random, secrets, signal, socket, ssl, struct, subprocess, sys, threading, time
 import urllib.parse, urllib.request
 
-VERSION = "1.2"
+VERSION = "1.3"
 RELAY = os.environ.get("POCNOTE_RELAY", "wss://pocnote-relay.ebhanan-sai.workers.dev")
 APP = os.environ.get("POCNOTE_APP", "https://pocnote.pages.dev")
 ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -261,16 +261,86 @@ import types as _types
 _pn = _types.ModuleType("pocnote"); _pn.map = _pn_map
 _pn.__doc__ = "pocnote helpers: map(fn, items) runs fn over items on all your machines' CPU cores."
 sys.modules["pocnote"] = _pn
-def _run(rid, code):
+def _vars(frame):
+    import types as _t
+    src = frame.f_locals if frame.f_code.co_name != "<module>" else ns
+    out = []
+    for k, v in list(src.items()):
+        if k.startswith("_") or isinstance(v, (_t.ModuleType, _t.FunctionType, type)) or k in ("In", "Out"): continue
+        try: r = repr(v)
+        except Exception: r = "<%s>" % type(v).__name__
+        out.append([k, type(v).__name__, r[:160]])
+        if len(out) >= 40: break
+    return out
+def _tracer(rid, bps):
+    # pauses on breakpoints (or every line when stepping) and waits for the app's Continue, Step or Stop
+    st = {"step": not bps}
+    def tr(frame, event, arg):
+        if frame.f_code.co_filename != "<cell>": return None
+        if event == "line" and (st["step"] or frame.f_lineno in bps):
+            _flush()
+            _send({"t": "paused", "id": rid, "line": frame.f_lineno, "where": frame.f_code.co_name, "vars": _vars(frame)})
+            r = json.loads(sys.stdin.readline() or '{"cmd": "stop"}')
+            if r.get("cmd") == "stop": raise KeyboardInterrupt("Stopped in the debugger.")
+            st["step"] = r.get("cmd") == "step"
+        return tr
+    return tr
+# Cells that start with %%bash, %%node, %%cpp and so on run with that language's own tools on this machine.
+_LANGS = {
+    "bash": (".sh", [["bash", "{f}"]]), "sh": (".sh", [["sh", "{f}"]]), "zsh": (".sh", [["zsh", "{f}"]]),
+    "node": (".js", [["node", "{f}"]]), "js": (".js", [["node", "{f}"]]), "javascript": (".js", [["node", "{f}"]]),
+    "ts": (".ts", [["node", "--experimental-strip-types", "--no-warnings", "{f}"]]), "typescript": (".ts", [["node", "--experimental-strip-types", "--no-warnings", "{f}"]]),
+    "ruby": (".rb", [["ruby", "{f}"]]), "perl": (".pl", [["perl", "{f}"]]), "php": (".php", [["php", "{f}"]]),
+    "r": (".R", [["Rscript", "{f}"]]), "julia": (".jl", [["julia", "{f}"]]), "lua": (".lua", [["lua", "{f}"]]),
+    "go": (".go", [["go", "run", "{f}"]]), "java": (".java", [["java", "{f}"]]),
+    "c": (".c", [["gcc", "-O2", "{f}", "-o", "{x}", "-lm"], ["{x}"]]), "cpp": (".cpp", [["g++", "-O2", "-std=c++17", "{f}", "-o", "{x}"], ["{x}"]]),
+    "c++": (".cpp", [["g++", "-O2", "-std=c++17", "{f}", "-o", "{x}"], ["{x}"]]), "rust": (".rs", [["rustc", "-O", "{f}", "-o", "{x}"], ["{x}"]]),
+    "powershell": (".ps1", [["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "{f}"]]), "pwsh": (".ps1", [["pwsh", "-NoProfile", "-File", "{f}"]]),
+    "cmd": (".bat", [["cmd", "/c", "{f}"]]), "bat": (".bat", [["cmd", "/c", "{f}"]]),
+}
+def _other(rid, lang, body):
+    import subprocess, tempfile, shutil
+    ext, steps = _LANGS[lang]
+    d = tempfile.mkdtemp(prefix="pn-cell-")
+    f = os.path.join(d, ("Main" if lang == "java" else "cell") + ext); x = os.path.join(d, "cell.exe" if os.name == "nt" else "cell")
+    with open(f, "w", encoding="utf-8", newline="\r\n" if lang in ("cmd", "bat") else "\n") as h: h.write(body)
+    try:
+        for i, step in enumerate(steps):
+            cmd = [a.replace("{f}", f).replace("{x}", x) for a in step]
+            if cmd[0] != x and not shutil.which(cmd[0]):
+                se.write("%s is not installed on this machine, so %%%%%s cells cannot run here.\n" % (cmd[0], lang)); return False
+            p = subprocess.Popen(cmd, cwd=os.getcwd(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", bufsize=1)
+            try:
+                for line in p.stdout: (se if i < len(steps) - 1 else so).write(line.replace(d + os.sep, ""))
+                code = p.wait()
+            except KeyboardInterrupt:
+                p.kill(); raise
+            if code != 0:
+                _flush(); _send({"t": "out", "id": rid, "kind": "error", "text": ("The compiler" if i < len(steps) - 1 else "The program") + " stopped with exit code %d." % code}); return False
+        _flush(); return True
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+def _run(rid, code, dbg=None):
     so.rid = se.rid = rid
     so.t = se.t = _time.time()
+    first, _, rest = code.lstrip().partition("\n")
+    if first.startswith("%%") and first[2:].strip().lower() in _LANGS:
+        try: return _other(rid, first[2:].strip().lower(), rest)
+        except KeyboardInterrupt:
+            _send({"t": "out", "id": rid, "kind": "error", "text": "Stopped."}); return False
+        except Exception as e:
+            _flush(); _send({"t": "out", "id": rid, "kind": "error", "text": str(e)}); return False
     try:
         tree = ast.parse(code, "<cell>", "exec")
         last = None
         if tree.body and isinstance(tree.body[-1], ast.Expr):
             last = ast.Expression(tree.body.pop().value)
         _record(code)
-        exec(compile(tree, "<cell>", "exec"), ns)
+        if dbg is not None: sys.settrace(_tracer(rid, set(dbg.get("bps") or [])))
+        try:
+            exec(compile(tree, "<cell>", "exec"), ns)
+        finally:
+            sys.settrace(None)
         if last is not None:
             v = eval(compile(last, "<cell>", "eval"), ns)
             _flush()
@@ -334,7 +404,7 @@ while True:
     except Exception: continue
     try:
         if m["t"] == "run":
-            ok = _run(m["id"], m["code"])
+            ok = _run(m["id"], m["code"], m.get("debug"))
             _send({"t": "done", "id": m["id"], "ok": ok})
         elif m["t"] == "complete":
             _complete(m["id"], m.get("tok", ""))
@@ -579,7 +649,197 @@ def machine_info():
                 mods.append(m)
         except Exception:
             pass
-    return {"cpus": os.cpu_count() or 1, "ram": _ram(), "gpus": _gpus(), "mods": mods}
+    import shutil
+    tools = {"bash": "bash", "sh": "sh", "zsh": "zsh", "node": "node", "ruby": "ruby", "perl": "perl", "php": "php", "r": "Rscript", "julia": "julia",
+             "lua": "lua", "go": "go", "java": "java", "c": "gcc", "cpp": "g++", "rust": "rustc", "powershell": "powershell", "pwsh": "pwsh", "cmd": "cmd"}
+    langs = [k for k, t in tools.items() if shutil.which(t)]
+    return {"cpus": os.cpu_count() or 1, "ram": _ram(), "gpus": _gpus(), "mods": mods, "langs": langs}
+
+
+# ---------- Git with this machine's own git and credentials ----------
+# Only fixed git commands run, inside repositories under ~/pocnote/repos (or folders listed in POCNOTE_REPOS).
+REPOS = os.path.join(WORKDIR, "repos")
+
+
+def _repo_roots():
+    roots = [REPOS] + [p for p in os.environ.get("POCNOTE_REPOS", "").split(os.pathsep) if p]
+    return [os.path.realpath(os.path.expanduser(r)) for r in roots]
+
+
+def _git(args, cwd, timeout=300):
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="echo", LC_ALL="C")
+    r = subprocess.run(["git"] + args, cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    return r.returncode, (r.stdout or "") + (r.stderr or "")
+
+
+def _find_repo(name):
+    for root in _repo_roots():
+        p = os.path.realpath(os.path.join(root, name))
+        if os.path.dirname(p) == root and os.path.isdir(os.path.join(p, ".git")):
+            return p
+    raise ValueError("No repository called %s on this machine." % name)
+
+
+def _inside(repo, path):
+    p = os.path.realpath(os.path.join(repo, path))
+    if p != repo and not p.startswith(repo + os.sep):
+        raise ValueError("That path is outside the repository.")
+    if os.sep + ".git" + os.sep in p + os.sep:
+        raise ValueError("pocnote does not edit files inside .git.")
+    return p
+
+
+def _status(repo):
+    code, out = _git(["status", "--porcelain=v1", "-b"], repo, 60)
+    lines = out.splitlines()
+    head = lines[0][3:] if lines and lines[0].startswith("## ") else ""
+    branch = head.split("...")[0].replace("No commits yet on ", "")
+    ahead = behind = 0
+    import re as _re
+    m = _re.search(r"ahead (\d+)", head); ahead = int(m.group(1)) if m else 0
+    m = _re.search(r"behind (\d+)", head); behind = int(m.group(1)) if m else 0
+    changed = [{"path": l[3:].split(" -> ")[-1].strip('"'), "code": l[:2]} for l in lines[1:] if l.strip()]
+    return {"branch": branch, "ahead": ahead, "behind": behind, "changed": changed}
+
+
+def git_op(m, emit, frm):
+    """One Git request from the app. Answers with gitres; tests stream like a cell run."""
+    op = m.get("op")
+    if op == "list":
+        out = []
+        for root in _repo_roots():
+            if not os.path.isdir(root):
+                continue
+            for n in sorted(os.listdir(root)):
+                p = os.path.join(root, n)
+                if os.path.isdir(os.path.join(p, ".git")):
+                    s = _status(p)
+                    _, url = _git(["remote", "get-url", "origin"], p, 30)
+                    out.append(dict(s, name=n, remote=url.strip() if "fatal" not in url else "", changed=len(s["changed"])))
+        return {"repos": out, "root": REPOS, "git": bool(__import__("shutil").which("git"))}
+    if op == "clone":
+        url = (m.get("url") or "").strip()
+        if not (url.startswith("https://") or url.startswith("git@") or url.startswith("ssh://")):
+            raise ValueError("Give an https:// or SSH address of the repository.")
+        name = url.rstrip("/").split("/")[-1].split(":")[-1]
+        name = name[:-4] if name.endswith(".git") else name
+        os.makedirs(REPOS, exist_ok=True)
+        if os.path.exists(os.path.join(REPOS, name)):
+            raise ValueError("%s is already cloned on this machine." % name)
+        code, out = _git(["clone", url, name], REPOS, 1800)
+        if code:
+            raise ValueError("git clone failed: " + out.strip()[-400:])
+        return {"name": name}
+    repo = _find_repo(m.get("repo") or "")
+    if op == "info":
+        s = _status(repo)
+        _, files = _git(["ls-files", "-z", "--cached", "--others", "--exclude-standard"], repo, 60)
+        _, last = _git(["log", "-1", "--format=%s"], repo, 30)
+        return dict(s, files=sorted(set(f for f in files.split("\0") if f)), last=last.strip())
+    if op == "read":
+        p = _inside(repo, m["path"])
+        if os.path.getsize(p) > 2000000:
+            raise ValueError("This file is too large to edit here.")
+        with open(p, "rb") as f:
+            b = f.read()
+        if b"\0" in b[:8000]:
+            raise ValueError("This looks like a binary file, so it cannot be edited here.")
+        return {"text": b.decode("utf-8", "replace")}
+    if op == "write":
+        p = _inside(repo, m["path"])
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8", newline="") as f:
+            f.write(m.get("content") or "")
+        return {"ok": True}
+    if op == "delete":
+        p = _inside(repo, m["path"])
+        if os.path.isfile(p):
+            os.remove(p)
+        return {"ok": True}
+    if op == "pull":
+        code, out = _git(["pull", "--ff-only"], repo, 600)
+        if code:
+            raise ValueError("Pull did not finish: " + out.strip()[-500:] + "\nCommit or push your changes first, or merge on this machine.")
+        return {"out": out.strip()[-800:], **_status(repo)}
+    if op == "commit":
+        _git(["add", "-A"], repo, 120)
+        code, out = _git(["commit", "-m", m.get("message") or "Update from pocnote"], repo, 120)
+        if code and "nothing to commit" not in out:
+            raise ValueError("Commit failed: " + out.strip()[-400:])
+        if m.get("push", True):
+            code, out2 = _git(["push", "-u", "origin", "HEAD"], repo, 600)
+            if code:
+                raise ValueError("Committed here, but push failed: " + out2.strip()[-400:] + "\nCheck this machine's git sign-in, or pull first.")
+        return {"ok": True, **_status(repo)}
+    if op == "branches":
+        _, out = _git(["branch", "-a", "--format=%(refname:short)"], repo, 60)
+        return {"branches": [b for b in out.split() if b and not b.endswith("/HEAD")]}
+    if op == "checkout":
+        b = m.get("branch") or ""
+        if not b or b.startswith("-"):
+            raise ValueError("Give a branch name.")
+        code, out = _git(["checkout", b.split("origin/")[-1]] if not m.get("new") else ["checkout", "-b", b], repo, 120)
+        if code:
+            raise ValueError("Could not switch branch: " + out.strip()[-400:])
+        return _status(repo)
+    if op == "merge":
+        b = m.get("branch") or ""
+        if not b or b.startswith("-"):
+            raise ValueError("Give a branch name.")
+        code, out = _git(["merge", "--no-edit", b], repo, 300)
+        if code:
+            _, clash = _git(["diff", "--name-only", "--diff-filter=U"], repo, 60)
+            _git(["merge", "--abort"], repo, 60)
+            files = [f for f in clash.split("\n") if f]
+            raise ValueError(("Merging %s clashes in: %s. Nothing was changed." % (b, ", ".join(files))) if files else ("Merge failed: " + out.strip()[-400:]))
+        return {"out": out.strip()[-600:], **_status(repo)}
+    if op == "log":
+        _, out = _git(["log", "-n", "20", "--format=%h\t%an\t%ar\t%s"], repo, 60)
+        return {"log": [dict(zip(("sha", "who", "when", "msg"), l.split("\t", 3))) for l in out.splitlines() if l]}
+    if op == "test":
+        threading.Thread(target=_run_tests, args=(repo, m, emit, frm), daemon=True).start()
+        return {"started": True}
+    raise ValueError("Unknown Git request.")
+
+
+def _run_tests(repo, m, emit, frm):
+    import shutil
+    rid = m.get("id") + ":t"
+    kind = m.get("runner") or ""
+    if not kind:
+        if os.path.exists(os.path.join(repo, "package.json")) and not any(os.path.exists(os.path.join(repo, f)) for f in ("pytest.ini", "conftest.py")):
+            kind = "npm"
+        else:
+            import importlib.util as _iu
+            kind = "pytest" if _iu.find_spec("pytest") else "unittest"
+    if kind == "npm":
+        npm = shutil.which("npm") or shutil.which("npm.cmd")
+        cmd = [npm, "test", "--silent"] if npm else None
+    elif kind == "unittest":
+        cmd = [sys.executable, "-m", "unittest", "discover", "-v"]
+    else:
+        cmd = [sys.executable, "-m", "pytest", "-q", "--color=no"]
+    if not cmd:
+        emit({"t": "out", "id": rid, "kind": "error", "text": "npm is not installed on this machine.", "to": frm})
+        emit({"t": "done", "id": rid, "ok": False, "to": frm})
+        return
+    emit({"t": "out", "id": rid, "kind": "stream", "name": "stdout", "text": "$ " + " ".join(os.path.basename(c) if i == 0 else c for i, c in enumerate(cmd)) + "\n", "to": frm})
+    try:
+        p = subprocess.Popen(cmd, cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+        buf, t0 = "", time.time()
+        for line in p.stdout:
+            buf += line
+            if len(buf) > 2000 or time.time() - t0 > 0.3:
+                emit({"t": "out", "id": rid, "kind": "stream", "name": "stdout", "text": buf, "to": frm}); buf, t0 = "", time.time()
+        if buf:
+            emit({"t": "out", "id": rid, "kind": "stream", "name": "stdout", "text": buf, "to": frm})
+        code = p.wait()
+        if kind == "pytest" and code == 1 and "No module named pytest" in buf:
+            emit({"t": "out", "id": rid, "kind": "error", "text": "pytest is not installed on this machine (pip install pytest).", "to": frm})
+        emit({"t": "done", "id": rid, "ok": code == 0, "code": code, "to": frm})
+    except Exception as e:
+        emit({"t": "out", "id": rid, "kind": "error", "text": str(e), "to": frm})
+        emit({"t": "done", "id": rid, "ok": False, "to": frm})
 
 
 # ---------- optional: your own AI model (POCNOTE_LLM, POCNOTE_LLM_MODEL, POCNOTE_LLM_KEY) ----------
@@ -610,6 +870,7 @@ def main():
     info = {"t": "hello", "host": name, "os": platform.system() + " " + platform.release(),
             "python": platform.python_version(), "dir": WORKDIR, "llm": bool(os.environ.get("POCNOTE_LLM")), "version": VERSION}
     info.update(machine_info())
+    info["git"] = bool(__import__("shutil").which("git"))
     slots = int(os.environ.get("POCNOTE_SLOTS") or info["cpus"])
     info["slots"] = slots
     pool = Pool(slots)
@@ -689,7 +950,7 @@ def main():
                     emit(dict(info, to=frm))
                 elif t == "run":
                     owners[m["id"]] = frm
-                    kernel.submit({"t": "run", "id": m["id"], "code": m.get("code", "")})
+                    kernel.submit({"t": "run", "id": m["id"], "code": m.get("code", ""), "debug": m.get("debug")})
                 elif t == "complete":
                     owners[m["id"]] = frm
                     kernel.submit({"t": "complete", "id": m["id"], "tok": m.get("tok", "")})
@@ -697,8 +958,15 @@ def main():
                     def done(r, m=m, frm=frm):
                         emit({"t": "taskdone", "id": m.get("id"), "ok": bool(r.get("ok")), "res": r.get("res"), "err": r.get("err"), "lost": r.get("lost"), "to": frm})
                     pool.submit({"id": m.get("id"), "fn": m.get("fn"), "defs": m.get("defs"), "items": m.get("items")}, done)
-                elif t == "mapres":
+                elif t in ("mapres", "dbg"):
                     kernel.reply(m)
+                elif t == "git":
+                    def answer_git(m=m, frm=frm):
+                        try:
+                            emit({"t": "gitres", "id": m.get("id"), "ok": True, "data": git_op(m, emit, frm), "to": frm})
+                        except Exception as e:
+                            emit({"t": "gitres", "id": m.get("id"), "ok": False, "error": str(e), "to": frm})
+                    threading.Thread(target=answer_git, daemon=True).start()
                 elif t in ("put", "take"):
                     owners[m["id"]] = frm
                     kernel.submit({k: m.get(k) for k in ("t", "id", "vals", "defs", "names", "limit")})

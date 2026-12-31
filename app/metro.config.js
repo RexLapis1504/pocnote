@@ -1,8 +1,4 @@
-// Lets the app use the shared ../core folder (also used by every other platform).
+// Default Expo Metro setup. The app is a shell around the pocnote web app, so there is no shared code folder.
 const { getDefaultConfig } = require('expo/metro-config');
-const path = require('path');
 
-const config = getDefaultConfig(__dirname);
-config.watchFolders = [path.resolve(__dirname, '../core')];
-config.resolver.nodeModulesPaths = [path.resolve(__dirname, 'node_modules')];
-module.exports = config;
+module.exports = getDefaultConfig(__dirname);

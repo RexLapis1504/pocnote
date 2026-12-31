@@ -1,25 +1,20 @@
-// Root: loads notebooks and settings, applies the theme, keeps Python running for the whole app.
-import { Stack } from 'expo-router';
+// Root: one screen. The whole app is the pocnote web app, so the phone and desktop apps get every
+// feature (Auto placement, machines, the pool, Git, the debugger, the CPU AI) the day it ships.
+import { Slot } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
-import { View } from 'react-native';
+import { useColorScheme, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-
-import { Kernel } from '@/components/Kernel';
-import { link, store, usePalette, useStore } from '@/lib/state';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export default function Root() {
-  const s = useStore(); const c = usePalette();
-  useEffect(() => { store.load().then(() => { SplashScreen.hideAsync().catch(() => {}); if (store.prefs.pcCode) link.open(store.prefs.pcCode); }); }, []);
+  const dark = useColorScheme() === 'dark';
   return (
     <SafeAreaProvider>
-      <View style={{ flex: 1, backgroundColor: c.bg }}>
-        <StatusBar style={c.dark ? 'light' : 'dark'} />
-        {s.ready && <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.bg }, animation: 'slide_from_right' }} />}
-        <Kernel />
+      <View style={{ flex: 1, backgroundColor: dark ? '#15171c' : '#eef0f3' }}>
+        <StatusBar style={dark ? 'light' : 'dark'} />
+        <Slot />
       </View>
     </SafeAreaProvider>
   );

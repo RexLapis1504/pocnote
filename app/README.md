@@ -1,24 +1,24 @@
 # pocnote app (React Native)
 
-One codebase for **Android, iOS and the web** (Expo 58, React Native, expo-router). The desktop apps for Windows, macOS and Linux wrap this app's web build with Tauri (see `../desktop`).
+The Android and iOS app. It shows the pocnote web app (`https://pocnote.pages.dev/app`) full screen in a web view, so it has every feature of the web app (Auto placement, machines, the pool, Git, the debugger, the AI) as soon as the site is updated. After the first start it opens offline, because the site's service worker keeps a copy.
 
-- Screens are native: `src/app` (Home, Project, Notebook) and `src/components` (cells, sheets).
-- The code editor and Python run in the **engine page** (`../web/engine.html`): a web view on phones, an iframe on the web and desktop. `npm run web:build` copies it into `public/`.
-- Shared logic (notebooks, the computer link, Kaggle) lives in `../core` and is used by every platform.
+- `src/components/Shell.tsx`: the web view. Links to other sites open in the system browser, files the app saves go to the share sheet, and the Android back button moves back inside the app.
+- `src/components/Shell.web.tsx`: the web build of this app only forwards to the web app.
+- The desktop apps for Windows, macOS and Linux load `../web` directly with Tauri (see `../desktop`).
 
 ```bash
 npm install
 npm run web            # web, in the browser
 npm run android        # Android device or emulator (needs Android SDK)
 npm run ios            # iOS simulator (needs a Mac)
-npm run web:build      # web build in dist/ (also used by the desktop app)
+npm run web:build      # web build in dist/ (forwards to the web app)
 npm run typecheck && npm run lint
 ```
 
 On Windows, build the Android app from a short folder such as `C:\pn`. The C++ build tools stop at 260-character paths, and a deep folder such as `C:\Ebhanan\Personal Project\pocnote` goes over that:
 
 ```
-robocopy app C:\pn\app /E /XD .cxx & robocopy core C:\pn\core /E
+robocopy app C:\pn\app /E /XD .cxx
 cd C:\pn\app\android
 gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
 ```

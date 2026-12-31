@@ -134,6 +134,32 @@ body:not(.dev-computer) .gut .n{display:none}body:not(.dev-computer) .gut svg{di
 ::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--accent) 70%,transparent);background-clip:padding-box;border-width:2px}
 ::-webkit-scrollbar-corner{background:transparent}
 ::selection{background:color-mix(in srgb,var(--accent) 28%,transparent)}
+/* command palette */
+.palette input{width:100%;height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--raise);font:15px inherit;color:var(--ink)}
+#palList{margin-top:8px;max-height:min(52vh,420px);overflow:auto;display:flex;flex-direction:column;gap:2px}
+#palList button{display:flex;align-items:center;gap:10px;text-align:left;padding:9px 12px;border-radius:10px;background:none;border:0;color:var(--ink);font:14px inherit;cursor:pointer}
+#palList button span{flex:1}#palList button small{color:var(--soft);font-size:12.5px}
+#palList button[aria-selected=true],#palList button:hover{background:var(--raise2)}
+/* debugger */
+.CodeMirror .pnb-bp{width:14px;cursor:pointer}
+.CodeMirror-gutters{border-right:0!important;background:transparent!important}
+.bpdot{display:block;width:9px;height:9px;margin:5px 0 0 3px;border-radius:50%;background:var(--danger);cursor:pointer}
+.dbg-line{background:color-mix(in srgb,var(--warn) 22%,transparent)}
+.dbgbar{position:fixed;right:16px;bottom:16px;z-index:30;width:min(440px,calc(100vw - 24px));max-height:55vh;overflow:auto;padding:12px 14px;border-radius:16px;background:var(--bg);border:1px solid var(--line);box-shadow:0 16px 48px rgb(0 0 0/.25)}
+.dbgh{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:14px}.dbgh .grow{flex:1}
+.dbgline{margin:8px 0;padding:6px 10px;border-radius:8px;background:color-mix(in srgb,var(--warn) 16%,var(--raise));font:13px "Geist Mono",monospace;white-space:pre-wrap}
+.dbgvars{width:100%;border-collapse:collapse;font:12.5px "Geist Mono",monospace}.dbgvars th{text-align:left;font-weight:600;padding:3px 8px 3px 0;white-space:nowrap}.dbgvars td{padding:3px 6px;vertical-align:top;overflow-wrap:anywhere}.dbgvars tr{border-top:1px solid var(--line)}
+.dbgbtn svg{width:14px;height:14px}
+body.dev-phone .dbgbar{left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));width:auto}
+/* Git on machines, pull requests, test output */
+.mgit{margin:0 12px 14px;padding:10px 12px;border:1px solid var(--line);border-radius:14px}
+.mgh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}.mgh .grow{flex:1}.mgh input{flex:1 1 260px;height:34px;padding:0 10px;border-radius:9px;border:1px solid var(--line);background:var(--raise);font:13px "Geist Mono",monospace}
+.prrow{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}.prrow .grow{flex:1;min-width:0}.prrow b{display:block;font-weight:500}.prrow small{color:var(--soft);font-size:12.5px}
+.gout{position:fixed;left:0;right:0;bottom:0;z-index:8;max-height:40vh;display:flex;flex-direction:column;background:var(--bg);border-top:1px solid var(--line);box-shadow:0 -8px 30px rgb(0 0 0/.12)}
+.gouth{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line)}.gouth .grow{flex:1}
+.gout[data-ok="1"] #gOutT{color:var(--ok)}.gout[data-ok="0"] #gOutT{color:var(--danger)}
+.gout pre{margin:0;padding:10px 12px;overflow:auto;font:12.5px/1.5 "Geist Mono",monospace;white-space:pre-wrap}
+.mchip{font-size:12.5px;color:var(--soft)}
 /* fun: animals on the top bar, Power level */
 .walker{position:absolute;bottom:0;left:0;z-index:7;pointer-events:none;animation:pnbWalk var(--dur,12s) linear forwards}
 .walker.back{animation-name:pnbWalkBack}.walker.back svg{transform:scaleX(-1)}
@@ -347,6 +373,7 @@ body.dev-computer .sheet.small .panel{height:auto;max-width:420px;border-radius:
 <div class="toast" id="toast" role="status" hidden></div>
 <input type="file" id="fileIn" accept=".ipynb,application/json" hidden>
 
+<script src="shell.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/runmode/runmode.min.js"></script>

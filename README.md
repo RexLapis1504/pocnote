@@ -68,6 +68,15 @@ python3 tests/connect_ui_test.py /tmp/shots       # computer, Kaggle, Colab, typ
 python3 tests/ui_test.py http://127.0.0.1:8090/ /tmp/shots
 python3 tests/desktop_test.py http://127.0.0.1:8090/ /tmp/shots
 python3 tests/flow_test.py http://127.0.0.1:8090/ http://127.0.0.1:8000/v1 /tmp/shots
+
+# Auto placement, the pool, Git, the CPU AI
+python3 tests/fake_github.py 8102 &
+python3 tests/auto_test.py && python3 tests/cluster_test.py && python3 tests/git_test.py && python3 tests/ai_test.py
+
+# debugger, refactoring, languages, palette, machine Git, pull requests: these need the isolation headers,
+# so serve web/ with them: python3 tests/iso_server.py &
+python3 tests/ide_test.py http://127.0.0.1:8091/app.html
+python3 tests/shell_test.py http://127.0.0.1:8091/app.html   # the app inside the phone and desktop shells
 ```
 
 ## Privacy

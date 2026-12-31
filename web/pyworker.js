@@ -176,6 +176,83 @@ self.pnbMap = (fn, defs, chunks) => new Promise((resolve) => {
   post({ type: 'map', id, run: current, fn, defs: JSON.parse(defs), chunks: JSON.parse(chunks) });
 });
 
+// Debugger: Python's trace hook pauses on breakpoints. While paused, this worker waits on a shared
+// memory cell (Atomics.wait) until the page writes Continue (1), Step (2) or Stop (3).
+const DEBUG = `
+import json as _djs, sys as _dsys, types as _dty
+def _pnb_vars(frame):
+    src = frame.f_locals if frame.f_code.co_name != '<module>' else globals()
+    out = []
+    for k, v in list(src.items()):
+        if k.startswith('_') or isinstance(v, (_dty.ModuleType, _dty.FunctionType, type)): continue
+        try: r = repr(v)
+        except Exception: r = '<%s>' % type(v).__name__
+        out.append([k, type(v).__name__, r[:160]])
+        if len(out) >= 40: break
+    return out
+class DebugStop(Exception):
+    pass
+def __pnb_debug_start(bps_json):
+    import js
+    bps = set(_djs.loads(bps_json)); st = {'step': not bps}
+    def tr(frame, event, arg):
+        if frame.f_code.co_filename != '<cell>': return None
+        if event == 'line' and (st['step'] or frame.f_lineno in bps):
+            cmd = js.pnbPause(frame.f_lineno, frame.f_code.co_name, _djs.dumps(_pnb_vars(frame)))
+            if cmd == 3: raise DebugStop('Stopped in the debugger.')
+            st['step'] = cmd == 2
+        return tr
+    _dsys.settrace(tr)
+def __pnb_debug_stop():
+    _dsys.settrace(None)
+`;
+
+// Refactoring across a notebook's code cells: rename a name everywhere, and gather imports at the top.
+const REFACTOR = `
+import ast as _ra, io as _rio, json as _rjs, keyword as _rkw, tokenize as _rtk
+def __pnb_rename(sources_json, old, new):
+    if not new.isidentifier() or _rkw.iskeyword(new): return _rjs.dumps({'error': new + ' is not a valid Python name.'})
+    out, count = [], 0
+    for src in _rjs.loads(sources_json):
+        try: toks = list(_rtk.generate_tokens(_rio.StringIO(src).readline))
+        except Exception: out.append(src); continue
+        lines = src.splitlines(keepends=True); spots = []; prev = None
+        for t in toks:
+            if t.type == _rtk.NAME and t.string == old and not (prev is not None and prev.type == _rtk.OP and prev.string == '.'):
+                spots.append(t.start)
+            if t.type not in (_rtk.NL, _rtk.NEWLINE, _rtk.COMMENT, _rtk.INDENT, _rtk.DEDENT): prev = t
+        for (r, c) in reversed(spots):
+            ln = lines[r - 1]; lines[r - 1] = ln[:c] + new + ln[c + len(old):]
+        count += len(spots); out.append(''.join(lines))
+    return _rjs.dumps({'sources': out, 'count': count})
+def __pnb_tidy(sources_json):
+    srcs = _rjs.loads(sources_json); found = []; out = []
+    for src in srcs:
+        try: tree = _ra.parse(src)
+        except SyntaxError: out.append(src); continue
+        lines = src.splitlines(keepends=True); drop = set()
+        for st in tree.body:
+            if isinstance(st, (_ra.Import, _ra.ImportFrom)):
+                found.append(_ra.get_source_segment(src, st))
+                drop.update(range(st.lineno - 1, st.end_lineno))
+        kept = ''.join(l for i, l in enumerate(lines) if i not in drop).lstrip('\\n')
+        out.append(kept)
+    uniq = list(dict.fromkeys(f.strip() for f in found))
+    fut = sorted(u for u in uniq if u.startswith('from __future__'))
+    plain = sorted(u for u in uniq if u.startswith('import '))
+    frm = sorted(u for u in uniq if u.startswith('from ') and u not in fut)
+    block = '\\n'.join(fut + plain + frm)
+    return _rjs.dumps({'sources': out, 'imports': block, 'count': len(found), 'unique': len(uniq)})
+`;
+
+let dbgBuf = null;
+self.pnbPause = (line, where, vars) => {
+  Atomics.store(dbgBuf, 0, 0);
+  post({ type: 'paused', id: current, line, where, vars: JSON.parse(vars) });
+  Atomics.wait(dbgBuf, 0, 0);
+  return Atomics.load(dbgBuf, 0);
+};
+
 async function importVars(vals, defs, check) {
   const ok = [], failed = [];
   for (const src of defs || []) {
@@ -213,6 +290,8 @@ async function init() {
     py.runPython(FIGURES);
     py.runPython(COMPLETER);
     py.runPython(MOVER);
+    py.runPython(DEBUG);
+    py.runPython(REFACTOR);
     py.setStdout({ batched: (text) => current && post({ type: 'stream', id: current, name: 'stdout', text: text + '\n' }) });
     py.setStderr({ batched: (text) => current && post({ type: 'stream', id: current, name: 'stderr', text: text + '\n' }) });
     post({ type: 'ready', version: py.version, python: py.runPython('import sys; sys.version.split()[0]') });
@@ -221,7 +300,7 @@ async function init() {
   }
 }
 
-async function run(id, code) {
+async function run(id, code, debug) {
   current = id;
   const t0 = performance.now();
   let pkgMs = 0;
@@ -233,7 +312,10 @@ async function run(id, code) {
     });
     pkgMs = performance.now() - p0;
     try { py.globals.get('__pnb_record')(code); } catch { /* recording is best effort */ }
-    const result = await py.runPythonAsync(code);
+    if (debug && dbgBuf) py.globals.get('__pnb_debug_start')(JSON.stringify(debug.bps || []));
+    let result;
+    try { result = await py.runPythonAsync(code, { filename: '<cell>' }); }
+    finally { if (debug && dbgBuf) py.globals.get('__pnb_debug_stop')(); }
     if (result !== undefined && result !== null) {
       let text;
       if (py.ffi && result instanceof py.ffi.PyProxy) {
@@ -248,7 +330,9 @@ async function run(id, code) {
     figs.forEach((b64) => post({ type: 'image', id, png: b64 }));
     post({ type: 'done', id, ok: true, ms: performance.now() - t0, pkgMs });
   } catch (err) {
-    post({ type: 'error', id, text: String(err && err.message || err) });
+    const text = String(err && err.message || err);
+    if (/DebugStop: Stopped in the debugger/.test(text)) post({ type: 'stream', id, name: 'stderr', text: 'Stopped in the debugger.\n' });
+    else post({ type: 'error', id, text });
     post({ type: 'done', id, ok: false, ms: performance.now() - t0, pkgMs });
   } finally {
     current = null;
@@ -276,6 +360,14 @@ self.onmessage = (e) => {
     return;
   }
   if (msg.type === 'slots') { slotsNow = msg.n || 0; return; }
+  if (msg.type === 'dbgbuf') { dbgBuf = new Int32Array(msg.buf); return; }
+  if (msg.type === 'refactor') {
+    let res;
+    try { res = JSON.parse(msg.op === 'rename' ? py.globals.get('__pnb_rename')(JSON.stringify(msg.sources), msg.old, msg.new) : py.globals.get('__pnb_tidy')(JSON.stringify(msg.sources))); }
+    catch (err) { res = { error: String(err && err.message || err) }; }
+    post({ type: 'reply', id: msg.id, res });
+    return;
+  }
   if (msg.type === 'mapres') { const f = mapWaits.get(msg.id); if (f) { mapWaits.delete(msg.id); f(msg.res); } return; }
   if (msg.type === 'import') {
     if (!py) { post({ type: 'reply', id: msg.id, res: { ok: [], failed: Object.keys(msg.vals || {}) } }); return; }
@@ -286,7 +378,7 @@ self.onmessage = (e) => {
     if (!py) {
       post({ type: 'error', id: msg.id, text: 'The phone kernel is still loading. Try again in a moment.' });
       post({ type: 'done', id: msg.id, ok: false, ms: 0 });
-    } else run(msg.id, msg.code);
+    } else run(msg.id, msg.code, msg.debug);
   }
 };
 
